@@ -1,0 +1,28 @@
+# ASSETS_MANIFEST.txt — Native Libs & Assets Inventory (Reference Only)
+# โปรเจกต์: subx_studio — SubX Subtitle Tool (Transcribe / VAD / Translation / Subtitle)
+# หมายเหตุ: ไม่ได้คัดลอกไฟล์ .so / .onnx ขนาดใหญ่เข้า Git บันทึกเฉพาะ path จริง + ขนาดไฟล์ไว้อ้างอิงเท่านั้น
+
+## แหล่งที่มา 1: subx-subtitle-tool (โครงสร้างต้นฉบับ)
+# ตำแหน่ง: /data/local/tmp/eta/subx/subx-subtitle-tool/app/src/main/assets/models/silero_vad.onnx
+assets/models/silero_vad.onnx | size: 643854 bytes (~629 KB) | source: subx-subtitle-tool | role: Silero VAD model (Voice Activity Detection)
+
+# ตำแหน่ง: /data/local/tmp/eta/subx/subx-subtitle-tool/app/build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib/arm64-v8a/
+jniLibs/arm64-v8a/libonnxruntime.so | size: 22249560 bytes (~21.2 MB) | source: subx-subtitle-tool (build/intermediates) | role: ONNX Runtime (ML inference สำหรับ Whisper/SenseVoice)
+jniLibs/arm64-v8a/libsherpa-onnx-c-api.so | size: 5055368 bytes (~4.8 MB) | source: subx-subtitle-tool (build/intermediates) | role: Sherpa-ONNX C API
+jniLibs/arm64-v8a/libsherpa-onnx-cxx-api.so | size: 277632 bytes (~271 KB) | source: subx-subtitle-tool (build/intermediates) | role: Sherpa-ONNX C++ API
+jniLibs/arm64-v8a/libsherpa-onnx-jni.so | size: 5386920 bytes (~5.1 MB) | source: subx-subtitle-tool (build/intermediates) | role: Sherpa-ONNX JNI bridge
+jniLibs/arm64-v8a/libtranslate_jni.so | size: 16361048 bytes (~15.6 MB) | source: subx-subtitle-tool (build/intermediates) | role: Translation JNI (ML Kit / แปลภาษา)
+
+## แหล่งที่มา 2: subx_decoded (จาก APK SubX Video Player 4.6.1 ที่แกะแล้ว)
+# ตำแหน่ง: /data/local/tmp/eta/work/subx_decoded/assets/flutter_assets/assets/models/silero_vad.onnx
+assets/flutter_assets/assets/models/silero_vad.onnx | size: 643854 bytes (~629 KB) | source: subx_decoded APK | role: Silero VAD model (Voice Activity Detection) — MD5: d486e9c504c9034316d53a9f4e0eee2e
+
+# ตำแหน่ง: /data/local/tmp/eta/work/subx_decoded/lib/arm64-v8a/
+lib/arm64-v8a/libonnxruntime.so | size: 21688912 bytes (~20.7 MB) | source: subx_decoded APK | role: ONNX Runtime
+lib/arm64-v8a/libsherpa-onnx-c-api.so | size: 4441504 bytes (~4.2 MB) | source: subx_decoded APK | role: Sherpa-ONNX C API
+lib/arm64-v8a/libsherpa-onnx-cxx-api.so | size: 437896 bytes (~428 KB) | source: subx-decoded APK | role: Sherpa-ONNX C++ API
+lib/arm64-v8a/libtranslate_jni.so | size: 16361032 bytes (~15.6 MB) | source: subx_decoded APK | role: Translation JNI
+
+## สรุปขนาดรวม (ประมาณ)
+# ONNX Runtime: ~21 MB | Sherpa-ONNX stack: ~10 MB | Translate JNI: ~15.6 MB | Silero VAD: ~0.6 MB
+# รวมทั้งหมด: ประมาณ 47 MB (ไม่รวมเข้า Git ตาม .gitignore)

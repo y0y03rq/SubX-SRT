@@ -1,0 +1,43 @@
+# --- Large binary assets (do not commit) ---
+*.apk
+*.dex
+*.so
+*.onnx
+*.bin
+*.zip
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.7z
+*.rar
+*.jar
+*.aar
+
+# --- Secrets / signing ---
+.env
+*.env
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.key
+*.pub
+secret*
+credentials*
+*.properties
+
+# --- Build / temporary ---
+build/
+.classpath
+.project
+.settings/
+*.iml
+*.log
+*.tmp
+*.temp
+.DS_Store
+Thumbs.db
+
+# --- Android specific ---
+local.properties
+*.orig
