@@ -10,6 +10,7 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- Card 1: Qwen & Multi-Provider Translation API -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -27,35 +28,169 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="VAD &amp; Sherpa-ONNX Settings"
+                    android:text="1. ตั้งค่า API แปลภาษา (Qwen / Groq / Gemini / OpenAI)"
                     android:textColor="@color/ink_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="เลือกค่ายที่ใช้งาน ระบบจะจำ API Key, Base URL และชื่อโมเดลแยกกันแต่ละค่าย"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="12sp" />
+
                 <Spinner
-                    android:id="@+id/spVadEngine"
+                    android:id="@+id/spProvider"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:layout_marginTop="8dp" />
+                    android:layout_marginTop="10dp" />
 
                 <TextView
-                    android:id="@+id/tvVadThreshold"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="VAD Sensitivity (vad_t): 0.50"
+                    android:text="Base URL (Endpoint)"
                     android:textColor="@color/ink_muted"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
-                <SeekBar
-                    android:id="@+id/sbVadThreshold"
+                <EditText
+                    android:id="@+id/etBaseUrl"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:max="100"
-                    android:progress="50" />
+                    android:hint="https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+                    android:inputType="textUri"
+                    android:textColor="@color/ink_primary"
+                    android:textColorHint="@color/ink_muted"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="ชื่อโมเดล (Model Name)"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/etModelName"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="qwen-plus / llama-3.3-70b-versatile / gemini-2.5-flash"
+                    android:inputType="text"
+                    android:textColor="@color/ink_primary"
+                    android:textColorHint="@color/ink_muted"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvApiKeysLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="API Keys ของค่ายนี้ (ใส่หลายคีย์คั่นบรรทัดใหม่ เพื่อสลับอัตโนมัติเมื่อเจอ 429)"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/etApiKeys"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@color/surface_card"
+                    android:fontFamily="monospace"
+                    android:gravity="top"
+                    android:hint="sk-xxxxxxxxxxxxxxxxxxxx&#10;sk-yyyyyyyyyyyyyyyyyyyy"
+                    android:inputType="textMultiLine|textNoSuggestions"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/ink_primary"
+                    android:textColorHint="@color/ink_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <EditText
+                        android:id="@+id/etBatchSize"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:hint="Batch (20)"
+                        android:inputType="number"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted"
+                        android:textSize="13sp" />
+
+                    <EditText
+                        android:id="@+id/etContextLines"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:hint="Context (3)"
+                        android:inputType="number"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swThaiNaturalizer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:checked="true"
+                    android:text="เปิดใช้ ThaiNaturalizer (ปรับสำนวนภาษาพูดไทย)"
+                    android:textColor="@color/ink_muted" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swAutoResume"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Auto-Resume Checkpoint (บันทึกค้างไว้ทุก Batch)"
+                    android:textColor="@color/ink_muted" />
+
+                <TextView
+                    android:id="@+id/tvTestResult"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@color/surface_card"
+                    android:padding="10dp"
+                    android:text="สถานะ: ยังไม่ได้ทดสอบการเชื่อมต่อ"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnSaveSettings"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="บันทึกทั้งหมด" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnTestConn"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/btn_test_conn" />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- Card 2: VAD & Sherpa-ONNX -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -74,77 +209,78 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Translation &amp; Multi-API Key Rotation"
+                    android:text="2. ตั้งค่า VAD &amp; Sherpa-ONNX"
                     android:textColor="@color/ink_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <Spinner
-                    android:id="@+id/spProvider"
+                    android:id="@+id/spVadEngine"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp" />
 
-                <EditText
-                    android:id="@+id/etModelName"
-                    android:layout_width="match_parent"
+                <TextView
+                    android:id="@+id/tvVadThreshold"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:hint="Model Name (เช่น qwen-plus, gemini-2.5-flash)"
-                    android:inputType="text"
-                    android:textColor="@color/ink_primary"
-                    android:textColorHint="@color/ink_muted" />
+                    android:text="ความไว VAD (vad_t): 0.50"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="13sp" />
 
-                <EditText
-                    android:id="@+id/etApiKeys"
+                <SeekBar
+                    android:id="@+id/sbVadThreshold"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="top"
-                    android:hint="API Keys (ใส่ได้หลายคีย์ คั่นด้วยการขึ้นบรรทัดใหม่)"
-                    android:inputType="textMultiLine"
-                    android:minLines="3"
-                    android:textColor="@color/ink_primary"
-                    android:textColorHint="@color/ink_muted" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swThaiNaturalizer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:checked="true"
-                    android:text="เปิดใช้ ThaiNaturalizer (ปรับภาษาพูดไทย)"
-                    android:textColor="@color/ink_muted" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swAutoResume"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Auto-Resume Checkpoint (บันทึกทุก 20 บรรทัด)"
-                    android:textColor="@color/ink_muted" />
+                    android:max="100"
+                    android:progress="50" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="8dp"
                     android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSaveSettings"
+                    <EditText
+                        android:id="@+id/etMinSilenceMs"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="บันทึกการตั้งค่า" />
+                        android:hint="min_silence_ms (500)"
+                        android:inputType="number"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted"
+                        android:textSize="13sp" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTestConn"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
+                    <EditText
+                        android:id="@+id/etMaxSegmentSec"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
-                        android:text="@string/btn_test_conn" />
+                        android:layout_weight="1"
+                        android:hint="max_seg_sec (15)"
+                        android:inputType="number"
+                        android:textColor="@color/ink_primary"
+                        android:textColorHint="@color/ink_muted"
+                        android:textSize="13sp" />
                 </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvCpuThreads"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="CPU Threads: 4"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="13sp" />
+
+                <SeekBar
+                    android:id="@+id/sbCpuThreads"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="8"
+                    android:progress="4" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>

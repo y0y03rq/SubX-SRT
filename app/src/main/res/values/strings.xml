@@ -10,5 +10,5 @@
     <string name="btn_pause">พัก (Pause)</string>
     <string name="btn_cancel">ยกเลิก</string>
     <string name="btn_export">ส่งออกไฟล์ (.srt / .vtt / .txt)</string>
-    <string name="btn_test_conn">ทดสอบการเชื่อมต่อ</string>
+    <string name="btn_test_conn">ทดสอบการเชื่อมต่อจริง</string>
 </resources>
