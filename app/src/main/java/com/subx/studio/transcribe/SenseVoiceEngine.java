@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.res.AssetManager;
 
 import com.k2fsa.sherpa.onnx.FeatureConfig;
-import com.k2fsa.sherpa.onnx.HomophoneReplacerConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
@@ -108,8 +107,12 @@ public final class SenseVoiceEngine implements AutoCloseable {
         // 传非 null 会让 C++ 侧的 ReadFile() 走 AAssetManager 分支，读绝对路径必定失败，
         // 然后 SHERPA_ONNX_EXIT(-1) 直接 exit(255) —— 表现为「点 START 秒闪退、无堆栈、无 tombstone」。
         AssetManager am = null;
-        if (!sileroVad.exists()) throw new IllegalStateException("缺少 silero_vad.onnx: " + sileroVad);
-        this.language = (lang == null || lang.isEmpty()) ? "auto" : lang;
+        if (!modelPath.exists() || modelPath.length() < 10_000_000L) throw new IllegalStateException("ไฟล์โมเดล SenseVoice ไม่สมบูรณ์ กรุณาลองโหลดใหม่");
+        if (!tokensPath.exists() || tokensPath.length() < 1000L) throw new IllegalStateException("ไฟล์ tokens.txt ไม่สมบูรณ์");
+        if (!sileroVad.exists() || sileroVad.length() < 100_000L) throw new IllegalStateException("ไม่พบไฟล์ silero_vad.onnx");
+        String l = (lang == null) ? "auto" : lang.trim().toLowerCase();
+        if (!("auto".equals(l) || "zh".equals(l) || "en".equals(l) || "ja".equals(l) || "ko".equals(l) || "yue".equals(l))) l = "auto";
+        this.language = l;
         this.threads = numThreads;
 
         OfflineModelConfig mc = new OfflineModelConfig();
@@ -130,7 +133,6 @@ public final class SenseVoiceEngine implements AutoCloseable {
         fc.setDither(0f);
         rc.setFeatConfig(fc);
         rc.setModelConfig(mc);
-        rc.setHr(new HomophoneReplacerConfig());
         rc.setDecodingMethod("greedy_search");
         rc.setMaxActivePaths(4);
 
@@ -227,6 +229,8 @@ public final class SenseVoiceEngine implements AutoCloseable {
     }
 
     /** 已喂入的秒数。 */
+    public synchronized void resetForNextFile() { carry = new float[0]; fedSamples = 0L; if (vad != null) { try { vad.reset(); } catch (Throwable ignored) {} } }
+
     public long fedSeconds() {
         return fedSamples / 16000L;
     }

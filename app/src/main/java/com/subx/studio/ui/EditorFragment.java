@@ -59,9 +59,9 @@ public class EditorFragment extends Fragment {
         }
 
         spFormat.setAdapter(new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"WebVTT (.vtt + CSS STYLE)", "SubRip (.srt)", "Plain Text (.txt)"}));
+                new String[]{"SubRip (.srt)", "WebVTT (.vtt + CSS STYLE)", "Plain Text (.txt)"}));
         spMode.setAdapter(new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"สองภาษา (Dual Subtitle)", "แปลไทยเท่านั้น", "ต้นฉบับเท่านั้น"}));
+                new String[]{"แปลไทยเท่านั้น (หลัก)", "สองภาษา (Dual Subtitle)", "ต้นฉบับเท่านั้น"}));
 
         v.findViewById(R.id.btnShiftMinus500).setOnClickListener(b -> shiftAll(-500));
         v.findViewById(R.id.btnShiftMinus100).setOnClickListener(b -> shiftAll(-100));
@@ -70,8 +70,8 @@ public class EditorFragment extends Fragment {
 
         v.findViewById(R.id.btnExportSub).setOnClickListener(b -> {
             refreshPreview();
-            String ext = spFormat.getSelectedItemPosition() == 1 ? ".srt"
-                    : (spFormat.getSelectedItemPosition() == 2 ? ".txt" : ".vtt");
+            String ext = spFormat.getSelectedItemPosition() == 1 ? ".vtt"
+                    : (spFormat.getSelectedItemPosition() == 2 ? ".txt" : ".srt");
             saveDocLauncher.launch(SubXSession.SOURCE_NAME + ext);
         });
 
@@ -93,11 +93,11 @@ public class EditorFragment extends Fragment {
     private void refreshPreview() {
         List<SubtitleCue> cues = SubXSession.CUES;
         int fPos = spFormat.getSelectedItemPosition();
-        SubtitleExporter.Format fmt = fPos == 1 ? SubtitleExporter.Format.SRT
-                : (fPos == 2 ? SubtitleExporter.Format.TXT : SubtitleExporter.Format.VTT);
+        SubtitleExporter.Format fmt = fPos == 1 ? SubtitleExporter.Format.VTT
+                : (fPos == 2 ? SubtitleExporter.Format.TXT : SubtitleExporter.Format.SRT);
         int mPos = spMode.getSelectedItemPosition();
-        SubtitleExporter.Mode mode = mPos == 1 ? SubtitleExporter.Mode.THAI
-                : (mPos == 2 ? SubtitleExporter.Mode.ORIGINAL : SubtitleExporter.Mode.DUAL);
+        SubtitleExporter.Mode mode = mPos == 1 ? SubtitleExporter.Mode.DUAL
+                : (mPos == 2 ? SubtitleExporter.Mode.ORIGINAL : SubtitleExporter.Mode.THAI);
         pendingExportText = SubtitleExporter.export(cues, fmt, mode, style);
         tvExportPreview.setText(pendingExportText);
     }
