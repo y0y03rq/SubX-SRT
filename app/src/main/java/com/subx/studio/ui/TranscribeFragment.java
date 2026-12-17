@@ -157,9 +157,29 @@ public class TranscribeFragment extends Fragment {
                                 (chunk, count) -> updateBoth(appCtx, 35, prefix + "ถอดเสียงช่วงที่ " + chunk + " (" + count + " บรรทัด)"));
                     } else {
                         updateBoth(appCtx, 20, prefix + "กำลังถอดเสียงด้วย SenseVoice...");
-                        SenseVoiceEngine eng = EngineHolder.getOrCreate(appCtx, new ModelManager(appCtx));
-                        cues = eng.transcribe(appCtx, uri, cancelled,
-                                pct -> updateBoth(appCtx, 10 + (pct / 2), prefix + "SenseVoice " + pct + "%"));
+                        ModelManager mm = new ModelManager(appCtx);
+                        if (!mm.isReady()) {
+                            ModelManager.Cb dlCb = new ModelManager.Cb() {
+                                @Override public void onProgress(float r, String note) { updateBoth(appCtx, 10, "โหลดโมเดล: " + note); }
+                                @Override public boolean isCancelled() { return cancelled.get(); }
+                            };
+                            try { mm.downloadAll(false, dlCb); } catch (Exception e) { if (cancelled.get()) throw e; mm.downloadAll(true, dlCb); }
+                        }
+                        mm.extractVadFromAssets();
+                        SenseVoiceEngine eng = EngineHolder.asr(appCtx, mm, Math.max(1, prefs.getCpuThreads()), lang);
+                        final List<SubtitleCue> svOut = new ArrayList<>();
+                        final int[] seq = {0};
+                        AudioDecoder.decodeStream(appCtx, uri, 60, (pcm, startSample) -> {
+                            if (cancelled.get()) throw new InterruptedException("ยกเลิกแล้ว");
+                            for (SenseVoiceEngine.Segment seg : eng.feed(pcm)) {
+                                if (seg.text != null && !seg.text.trim().isEmpty()) svOut.add(new SubtitleCue(++seq[0], seg.startMs, seg.endMs, seg.text.trim(), ""));
+                            }
+                            updateBoth(appCtx, 40, prefix + "SenseVoice " + eng.fedSeconds() + " วิ (" + svOut.size() + " บรรทัด)");
+                        });
+                        for (SenseVoiceEngine.Segment seg : eng.finish()) {
+                            if (seg.text != null && !seg.text.trim().isEmpty()) svOut.add(new SubtitleCue(++seq[0], seg.startMs, seg.endMs, seg.text.trim(), ""));
+                        }
+                        cues = svOut;
                     }
 
                     if (cancelled.get()) break;
@@ -174,9 +194,13 @@ public class TranscribeFragment extends Fragment {
 
                     if (cancelled.get()) break;
                     updateBoth(appCtx, 95, prefix + "กำลังบันทึกไฟล์ SRT...");
-                    SubXSession.get().setCues(name, cues);
-                    AutoSaver.saveSrt(appCtx, name, cues);
-                    db.insertJob(name, cues.size(), doTranslate ? "Translated" : "Extracted");
+                    SubXSession.CUES.clear();
+                    SubXSession.CUES.addAll(cues);
+                    SubXSession.SOURCE_NAME = name.replaceAll("\\.[^.]+$", "");
+                    String outSrt = SubtitleExporter.export(cues, SubtitleExporter.Format.SRT,
+                            doTranslate ? SubtitleExporter.Mode.DUAL : SubtitleExporter.Mode.ORIGINAL, null);
+                    AutoSaver.saveSrt(appCtx, name, outSrt);
+                    db.upsertJob(name, "fp_" + System.currentTimeMillis(), useGroq ? "Groq" : "SenseVoice", 100, "DONE");
                     completed++;
                 }
                 String finalMsg = cancelled.get()
