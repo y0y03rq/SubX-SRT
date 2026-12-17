@@ -1,5 +1,6 @@
 package com.subx.studio.core;
 
+import android.content.Context;
 import com.subx.studio.model.SubtitleCue;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -17,7 +18,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class BatchTranslator {
-    public interface Progress { void onBatch(int done, int total); }
+    public interface Progress { void onBatch(int done, int total, int resumed); }
     private static final Pattern LINE_RE = Pattern.compile("^\\s*\\[?(\\d+)\\]?[:.)\\-\\s]+(.+)$");
 
     public static List<String> parseKeys(String raw) {
@@ -30,11 +31,23 @@ public final class BatchTranslator {
         return out;
     }
 
-    public static boolean translateAll(PrefsManager prefs, List<SubtitleCue> cues,
-                                       AtomicBoolean cancelled, Progress cb) throws Exception {
+    public static boolean translateAll(Context ctx, String checkpointKey, PrefsManager prefs,
+                                       List<SubtitleCue> cues, AtomicBoolean cancelled, Progress cb) throws Exception {
         String prov = prefs.getActiveProvider();
         List<String> keys = parseKeys(prefs.getProviderApiKeys(prov));
         if (keys.isEmpty() || cues.isEmpty()) return false;
+
+        int resumed = (ctx != null && checkpointKey != null) ? CheckpointStore.loadInto(ctx, checkpointKey, cues) : 0;
+        List<Integer> todo = new ArrayList<>();
+        for (int i = 0; i < cues.size(); i++) {
+            String th = cues.get(i).translatedText;
+            if (th == null || th.trim().isEmpty()) todo.add(i);
+        }
+        if (todo.isEmpty()) {
+            if (ctx != null && checkpointKey != null) CheckpointStore.clear(ctx, checkpointKey);
+            if (cb != null) cb.onBatch(cues.size(), cues.size(), resumed);
+            return true;
+        }
 
         String baseUrl = prefs.getProviderBaseUrl(prov).trim();
         if (baseUrl.endsWith("/")) baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
@@ -43,13 +56,14 @@ public final class BatchTranslator {
         int batchSize = Math.max(5, Math.min(30, prefs.getBatchSize()));
         int keyIdx = 0;
 
-        for (int start = 0; start < cues.size(); start += batchSize) {
-            if (cancelled.get()) throw new InterruptedException("ยกเลิกแล้ว");
-            int end = Math.min(cues.size(), start + batchSize);
+        for (int s = 0; s < todo.size(); s += batchSize) {
+            if (cancelled.get()) throw new InterruptedException("ยกเลิกแล้ว (บันทึกจุดค้างไว้แล้ว)");
+            int e = Math.min(todo.size(), s + batchSize);
             StringBuilder prompt = new StringBuilder("แปลบทพูดต่อไปนี้เป็นภาษาไทยให้เป็นธรรมชาติ รักษาเลขบรรทัดเดิม [n] ห้ามข้ามบรรทัด:\n");
-            for (int i = start; i < end; i++) {
-                prompt.append("[").append(i - start + 1).append("] ")
-                      .append(cues.get(i).originalText.replace("\n", " ")).append("\n");
+            for (int k = s; k < e; k++) {
+                SubtitleCue c = cues.get(todo.get(k));
+                prompt.append("[").append(k - s + 1).append("] ")
+                      .append(c.originalText.replace("\n", " ")).append("\n");
             }
 
             String reply = null;
@@ -60,8 +74,8 @@ public final class BatchTranslator {
                     reply = callChat(endpoint, model, apiKey, prompt.toString());
                     keyIdx = (keyIdx + attempt) % keys.size();
                     break;
-                } catch (Exception e) {
-                    lastErr = e;
+                } catch (Exception ex) {
+                    lastErr = ex;
                     Thread.sleep(600);
                 }
             }
@@ -70,14 +84,17 @@ public final class BatchTranslator {
             for (String line : reply.split("\r?\n")) {
                 Matcher m = LINE_RE.matcher(line);
                 if (m.find()) {
-                    int idx = Integer.parseInt(m.group(1)) - 1;
-                    if (idx >= 0 && start + idx < end) {
-                        cues.get(start + idx).translatedText = m.group(2).trim();
+                    int rel = Integer.parseInt(m.group(1)) - 1;
+                    if (rel >= 0 && s + rel < e) {
+                        cues.get(todo.get(s + rel)).translatedText = m.group(2).trim();
                     }
                 }
             }
-            if (cb != null) cb.onBatch(end, cues.size());
+            if (ctx != null && checkpointKey != null) CheckpointStore.save(ctx, checkpointKey, cues);
+            int doneTotal = (cues.size() - todo.size()) + e;
+            if (cb != null) cb.onBatch(doneTotal, cues.size(), resumed);
         }
+        if (ctx != null && checkpointKey != null) CheckpointStore.clear(ctx, checkpointKey);
         return true;
     }
 
@@ -94,7 +111,7 @@ public final class BatchTranslator {
         body.put("model", model);
         body.put("temperature", 0.3);
         JSONArray msgs = new JSONArray();
-        msgs.put(new JSONObject().put("role", "system").put("content", "You are a professional Thai subtitle translator. Output ONLY numbered Thai lines matching input,, ..."));
+        msgs.put(new JSONObject().put("role", "system").put("content", "You are a professional Thai subtitle translator. Output ONLY numbered Thai lines matching input [1], [2], ..."));
         msgs.put(new JSONObject().put("role", "user").put("content", userPrompt));
         body.put("messages", msgs);
 

@@ -27,5 +27,6 @@
             android:name=".core.TranscribeForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+            <service android:name=".core.SubXForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
