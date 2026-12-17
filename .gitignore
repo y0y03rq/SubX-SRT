@@ -25,3 +25,6 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+
+app/libs/*.aar
+app/src/main/assets/models/silero_vad.onnx

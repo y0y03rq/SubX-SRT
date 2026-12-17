@@ -9,25 +9,40 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import com.subx.studio.R;
 import com.subx.studio.core.SubtitleExporter;
+import com.subx.studio.model.SubXSession;
 import com.subx.studio.model.SubtitleCue;
 import com.subx.studio.model.SubtitleStyle;
 
-import java.util.ArrayList;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 public class EditorFragment extends Fragment {
-
-    private final List<SubtitleCue> cues = new ArrayList<>();
     private final SubtitleStyle style = new SubtitleStyle();
     private TextView tvExportPreview;
-    private Spinner spFormat;
-    private Spinner spMode;
+    private Spinner spFormat, spMode;
+    private String pendingExportText = "";
+
+    private final ActivityResultLauncher<String> saveDocLauncher =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("text/plain"), uri -> {
+                if (uri == null) return;
+                try (OutputStream os = requireContext().getContentResolver().openOutputStream(uri)) {
+                    if (os != null) {
+                        os.write(pendingExportText.getBytes(StandardCharsets.UTF_8));
+                        Toast.makeText(requireContext(), "บันทึกไฟล์ซับเรียบร้อยแล้ว!", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(requireContext(), "บันทึกไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            });
 
     @Nullable
     @Override
@@ -38,9 +53,9 @@ public class EditorFragment extends Fragment {
         spFormat = v.findViewById(R.id.spExportFormat);
         spMode = v.findViewById(R.id.spExportMode);
 
-        if (cues.isEmpty()) {
-            cues.add(new SubtitleCue(1, 1000, 3500, "おはようございます", "อรุณสวัสดิ์ครับทุกคน"));
-            cues.add(new SubtitleCue(2, 4000, 7200, "今日はいい天気ですね", "วันนี้อากาศดีจังเลยนะครับ"));
+        if (SubXSession.CUES.isEmpty()) {
+            SubXSession.CUES.add(new SubtitleCue(1, 1000, 3500, "おはようございます", "อรุณสวัสดิ์ครับทุกคน"));
+            SubXSession.CUES.add(new SubtitleCue(2, 4000, 7200, "今日はいい天気ですね", "วันนี้อากาศดีจังเลยนะครับ"));
         }
 
         spFormat.setAdapter(new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_dropdown_item,
@@ -55,25 +70,35 @@ public class EditorFragment extends Fragment {
 
         v.findViewById(R.id.btnExportSub).setOnClickListener(b -> {
             refreshPreview();
-            Toast.makeText(requireContext(), "สร้างตัวอย่างไฟล์ส่งออกแล้ว", Toast.LENGTH_SHORT).show();
+            String ext = spFormat.getSelectedItemPosition() == 1 ? ".srt"
+                    : (spFormat.getSelectedItemPosition() == 2 ? ".txt" : ".vtt");
+            saveDocLauncher.launch(SubXSession.SOURCE_NAME + ext);
         });
 
         refreshPreview();
         return v;
     }
 
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (tvExportPreview != null) refreshPreview();
+    }
+
     private void shiftAll(long deltaMs) {
-        for (SubtitleCue c : cues) c.shift(deltaMs);
+        for (SubtitleCue c : SubXSession.CUES) c.shift(deltaMs);
         refreshPreview();
     }
 
     private void refreshPreview() {
+        List<SubtitleCue> cues = SubXSession.CUES;
         int fPos = spFormat.getSelectedItemPosition();
         SubtitleExporter.Format fmt = fPos == 1 ? SubtitleExporter.Format.SRT
                 : (fPos == 2 ? SubtitleExporter.Format.TXT : SubtitleExporter.Format.VTT);
         int mPos = spMode.getSelectedItemPosition();
         SubtitleExporter.Mode mode = mPos == 1 ? SubtitleExporter.Mode.THAI
                 : (mPos == 2 ? SubtitleExporter.Mode.ORIGINAL : SubtitleExporter.Mode.DUAL);
-        tvExportPreview.setText(SubtitleExporter.export(cues, fmt, mode, style));
+        pendingExportText = SubtitleExporter.export(cues, fmt, mode, style);
+        tvExportPreview.setText(pendingExportText);
     }
 }
