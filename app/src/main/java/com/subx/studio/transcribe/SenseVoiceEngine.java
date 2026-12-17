@@ -5,7 +5,6 @@ import android.content.res.AssetManager;
 
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.HomophoneReplacerConfig;
-import com.k2fsa.sherpa.onnx.OfflineCtcFstDecoderConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
@@ -134,7 +133,6 @@ public final class SenseVoiceEngine implements AutoCloseable {
         rc.setHr(new HomophoneReplacerConfig());
         rc.setDecodingMethod("greedy_search");
         rc.setMaxActivePaths(4);
-        rc.setCtcFstDecoderConfig(new OfflineCtcFstDecoderConfig());
 
         recognizer = new OfflineRecognizer(am, rc);
         SileroVadModelConfig s = new SileroVadModelConfig();

@@ -29,7 +29,7 @@ jobs:
       - name: Download sherpa-onnx AAR and Silero VAD
         run: |
           mkdir -p app/libs app/src/main/assets/models
-          curl -fSL -o app/libs/sherpa-onnx-1.12.23.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-1.12.23.aar
+          (curl -fSL -o app/libs/sherpa-onnx-1.12.23.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-1.12.23.aar || curl -fSL -o app/libs/sherpa-onnx-1.12.23.aar https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-1.12.23.aar)
           curl -fSL -o app/src/main/assets/models/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 
       - name: Build Debug APK
