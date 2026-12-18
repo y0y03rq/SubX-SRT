@@ -1,3 +1,9 @@
+import java.util.Properties
+import java.io.FileInputStream
+val ksProps = Properties()
+val ksFile = rootProject.file("keystore.properties")
+if (ksFile.exists()) { ksProps.load(FileInputStream(ksFile)) }
+
 plugins {
     id("com.android.application")
 }
@@ -18,8 +24,19 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (ksFile.exists()) {
+                storeFile = file(ksProps.getProperty("storeFile"))
+                storePassword = ksProps.getProperty("storePassword")
+                keyAlias = ksProps.getProperty("keyAlias")
+                keyPassword = ksProps.getProperty("keyPassword")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (ksFile.exists()) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

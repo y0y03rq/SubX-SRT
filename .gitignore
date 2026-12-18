@@ -28,3 +28,5 @@ local.properties
 
 app/libs/*.aar
 app/src/main/assets/models/silero_vad.onnx
+keystore.properties
+app/subx-release.jks
