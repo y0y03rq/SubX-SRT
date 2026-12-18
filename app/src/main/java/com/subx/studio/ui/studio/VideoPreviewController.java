@@ -31,6 +31,7 @@ public class VideoPreviewController {
     private int durationMs = 0;
     private boolean userSeeking = false;
     private boolean prepared = false;
+    private boolean dualMode = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -62,6 +63,15 @@ public class VideoPreviewController {
         tvTime = root.findViewById(R.id.tv_vid_time);
 
         if (videoView == null) return;
+        TextView btnDual = root.findViewById(R.id.btn_dual_sub_toggle);
+        if (btnDual != null) {
+            btnDual.setOnClickListener(v -> {
+                dualMode = !dualMode;
+                btnDual.setText(dualMode ? "ซับ: คู่" : "ซับ: ไทย");
+                if (prepared) updateTimeAndSubtitle(videoView.getCurrentPosition());
+            });
+        }
+
 
         btnToggle.setOnClickListener(v -> {
             if (bodyContainer.getVisibility() == View.VISIBLE) {
@@ -127,6 +137,15 @@ public class VideoPreviewController {
 
     public void syncMediaFromSession() {
         if (videoView == null) return;
+        TextView btnDual = root.findViewById(R.id.btn_dual_sub_toggle);
+        if (btnDual != null) {
+            btnDual.setOnClickListener(v -> {
+                dualMode = !dualMode;
+                btnDual.setText(dualMode ? "ซับ: คู่" : "ซับ: ไทย");
+                if (prepared) updateTimeAndSubtitle(videoView.getCurrentPosition());
+            });
+        }
+
         Uri uri = StudioSessionStore.get().selectedMediaUri;
         if (uri == null) {
             tvEmpty.setVisibility(View.VISIBLE);
@@ -177,7 +196,10 @@ public class VideoPreviewController {
             for (SubtitleCue c : cues) {
                 if (posMs >= c.startMs && posMs <= c.endMs) {
                     boolean hasTr = c.translatedText != null && !c.translatedText.trim().isEmpty();
-                    activeText = hasTr ? c.translatedText.trim() : (c.originalText != null ? c.originalText.trim() : "");
+                    String orig = c.originalText != null ? c.originalText.trim() : "";
+                    String tr = hasTr ? c.translatedText.trim() : "";
+                    if (dualMode && !orig.isEmpty() && !tr.isEmpty()) activeText = orig + "\n" + tr;
+                    else activeText = !tr.isEmpty() ? tr : orig;
                     break;
                 }
             }

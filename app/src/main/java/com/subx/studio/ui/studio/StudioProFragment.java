@@ -20,6 +20,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.subx.studio.R;
 import com.subx.studio.export.CentralizedExportEngine;
+import com.subx.studio.export.SubtitleImporter;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import java.util.List;
 import com.subx.studio.model.SubtitleCue;
 import com.subx.studio.ui.StudioSessionStore;
 
@@ -68,6 +72,8 @@ public class StudioProFragment extends Fragment {
         
         v.findViewById(R.id.btn_shift_minus).setOnClickListener(x -> shiftAllCues(-500L));
         v.findViewById(R.id.btn_shift_plus).setOnClickListener(x -> shiftAllCues(500L));
+                View btnImp = v.findViewById(R.id.btn_import_srt);
+        if (btnImp != null) btnImp.setOnClickListener(x -> srtPicker.launch(new String[]{"*/*"}));
         v.findViewById(R.id.btn_studio_export).setOnClickListener(x -> exportFromStudio());
 
         if (videoController != null) videoController.syncMediaFromSession();

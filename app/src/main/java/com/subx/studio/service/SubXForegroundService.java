@@ -83,10 +83,14 @@ public class SubXForegroundService extends Service {
             try {
                 StreamingAudioDecoder.decodeTo16kMonoStream(this, s.selectedMediaUri, s.selectedTrackIndex, resumeMs, cancelled, metrics,
                     (pcm, chunkStartMs) -> {
-                        SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
-                            getApplicationContext(), pcm, chunkStartMs, generated.size() + 1, 4, "auto", metrics);
+                        List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
                         long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
-                        if (cue != null) generated.add(cue);
+                        for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
+                            if (cancelled.get()) break;
+                            SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
+                                getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
+                            if (cue != null) generated.add(cue);
+                        }
                         cpStore.saveAsrCheckpoint(fp, endMs, generated);
                         int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
                         task.status = TaskStatus.ASR_RUNNING; task.progressPercent = pct;
