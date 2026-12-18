@@ -8,6 +8,9 @@ import androidx.core.app.NotificationCompat;
 
 import com.subx.studio.core.CheckpointStore;
 import com.subx.studio.core.JobDatabaseHelper;
+import com.subx.studio.core.BatchQueueManager;
+import com.subx.studio.export.CentralizedExportEngine;
+import com.subx.studio.export.DownloadsSrtSaver;
 import com.subx.studio.memory.SystemMemoryManager;
 import com.subx.studio.model.*;
 import com.subx.studio.security.SecureKeyStore;
@@ -25,6 +28,7 @@ public class SubXForegroundService extends Service {
     public static final int NOTIF_ID = 9001;
     public static final String ACTION_START_ASR = "com.subx.studio.ACTION_START_ASR";
     public static final String ACTION_START_TRANSLATE = "com.subx.studio.ACTION_START_TRANSLATE";
+    public static final String ACTION_START_BATCH = "com.subx.studio.ACTION_START_BATCH";
     public static final String ACTION_CANCEL = "com.subx.studio.ACTION_CANCEL";
     public static final String ACTION_PROGRESS_UPDATE = "com.subx.studio.ACTION_PROGRESS_UPDATE";
 
@@ -52,6 +56,9 @@ public class SubXForegroundService extends Service {
         } else if (ACTION_START_TRANSLATE.equals(action)) {
             startForegroundCompat("กำลังเตรียมแปลซับภาษาไทย...", 15);
             runTranslateJob();
+        } else if (ACTION_START_BATCH.equals(action)) {
+            startForegroundCompat("กำลังเริ่มรันคิวหลายไฟล์...", 0);
+            runBatchQueueJob();
         }
         return START_NOT_STICKY;
     }
@@ -149,6 +156,83 @@ public class SubXForegroundService extends Service {
             } catch (Exception e) {
                 db.appendLog("translate", s.displayName, "TRANSLATE", "ERROR", "แปลไม่สำเร็จ", e.toString());
                 publishState("IDLE", 0, "แปลไม่สำเร็จ: " + e.getMessage(), false);
+            } finally { finishService(wl); }
+        });
+    }
+
+    
+    private void runBatchQueueJob() {
+        cancelled.set(false); isRunning.set(true);
+        executor.execute(() -> {
+            PowerManager.WakeLock wl = acquireWakeLock();
+            JobDatabaseHelper db = new JobDatabaseHelper(this);
+            int processed = 0;
+            try {
+                while (!cancelled.get()) {
+                    BatchQueueManager.QueueEntry entry = BatchQueueManager.get().pollNextPending();
+                    if (entry == null) break;
+                    processed++;
+                    StudioSessionStore s = StudioSessionStore.get();
+                    s.selectedMediaUri = entry.uri;
+                    s.displayName = entry.displayName;
+                    s.fileSizeBytes = entry.fileSizeBytes;
+                    s.selectedTrackIndex = 0;
+
+                    publishState("ASR", 10, "คิว #" + processed + ": " + entry.displayName, true);
+                    AsrBenchmarkMetrics metrics = new AsrBenchmarkMetrics();
+                    List<SubtitleCue> generated = new ArrayList<>();
+                    try {
+                        StreamingAudioDecoder.decodeTo16kMonoStream(this, entry.uri, 0, 0L, cancelled, metrics,
+                            (pcm, chunkStartMs) -> {
+                                List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
+                                long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
+                                for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
+                                    if (cancelled.get()) break;
+                                    SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
+                                        getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
+                                    if (cue != null) generated.add(cue);
+                                }
+                                int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
+                                publishState("ASR", pct, "คิว #" + processed + " (" + entry.displayName + "): " + generated.size() + " cues", true);
+                            });
+                        s.cues.clear();
+                        s.cues.addAll(generated);
+                        SharedPreferences bPrefs = getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
+                        boolean autoTr = bPrefs.getBoolean("batch_auto_translate", true);
+                        boolean useTranslated = false;
+                        if (autoTr && !generated.isEmpty() && !cancelled.get()) {
+                            String provider = bPrefs.getString("provider", "groq");
+                            String apiKey = new SecureKeyStore(this).getActiveKey(provider);
+                            if (apiKey != null && !apiKey.isEmpty()) {
+                                try {
+                                    publishState("TRANSLATE", 96, "คิว #" + processed + " กำลังแปลไทย + เกลาภาษา...", true);
+                                    SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(this).compileForTranslation("Global", 4000);
+                                    TranslationEngine.Config cfg = new TranslationEngine.Config();
+                                    cfg.baseUrl = "gemini".equals(provider)
+                                        ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                                        : "https://api.groq.com/openai/v1/chat/completions";
+                                    cfg.apiKey = apiKey;
+                                    cfg.model = bPrefs.getString("model", "llama-3.3-70b-versatile");
+                                    cfg.systemPrompt = mem.prompt;
+                                    new TranslationEngine().translateCues(generated, cfg);
+                                    ThaiNaturalizerBridge.polishAll(generated);
+                                    useTranslated = true;
+                                } catch (Exception trEx) {
+                                    db.appendLog("batch_" + processed, entry.displayName, "BATCH_TR", "WARN", "แปลไม่สำเร็จ บันทึกซับต้นฉบับแทน", trEx.toString());
+                                }
+                            }
+                        }
+                        String srt = CentralizedExportEngine.buildSrt(generated, useTranslated);
+                        String safeName = DownloadsSrtSaver.saveSrtToDownloads(getApplicationContext(), entry.displayName, srt);
+                        entry.status = cancelled.get() ? "PENDING" : "DONE";
+                        db.appendLog("batch_" + processed, entry.displayName, "BATCH", "INFO", "คิวสำเร็จ " + generated.size() + " cues", safeName);
+                    } catch (Exception ex) {
+                        entry.status = "FAILED";
+                        db.appendLog("batch_" + processed, entry.displayName, "BATCH", "ERROR", "คิวผิดพลาด: " + ex.getMessage(), ex.toString());
+                    }
+                }
+                publishState(cancelled.get() ? "IDLE" : "DONE", 100,
+                    cancelled.get() ? "ยกเลิกคิวแล้ว" : "ประมวลผลคิวครบ " + processed + " ไฟล์แล้ว (บันทึก SRT ที่ Downloads/SubX_SRT/)", false);
             } finally { finishService(wl); }
         });
     }

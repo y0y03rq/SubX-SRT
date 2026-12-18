@@ -252,4 +252,6 @@
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+
+        <include layout="@layout/view_home_batch_queue" />
+    </LinearLayout>

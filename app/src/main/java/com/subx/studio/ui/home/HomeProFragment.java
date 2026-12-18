@@ -1,4 +1,6 @@
 package com.subx.studio.ui.home;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.activity.result.ActivityResultLauncher;
 
 import android.Manifest;
 import android.app.Activity;
@@ -44,6 +46,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class HomeProFragment extends Fragment {
+    private final ActivityResultLauncher<String[]> batchFilesPicker = registerForActivityResult(
+        new ActivityResultContracts.OpenMultipleDocuments(),
+        uris -> HomeBatchQueueHelper.onFilesPicked(getContext(), uris, getView()));
+
     private static final int REQ_PICK_MEDIA = 4001;
     private static final int REQ_NOTIF_PERM = 5001;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -109,6 +115,7 @@ public class HomeProFragment extends Fragment {
 
         requestNotifPermissionIfNeeded();
         refreshUiFromSession();
+        HomeBatchQueueHelper.bind(this, v, batchFilesPicker);
         return v;
     }
 

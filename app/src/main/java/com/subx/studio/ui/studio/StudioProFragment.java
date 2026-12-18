@@ -33,6 +33,19 @@ import java.util.List;
 import java.util.Locale;
 
 public class StudioProFragment extends Fragment {
+    private VideoPreviewController videoController;
+    private final ActivityResultLauncher<String[]> srtPicker = registerForActivityResult(
+        new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null || getContext() == null) return;
+            try {
+                List<SubtitleCue> imported = SubtitleImporter.importFromUri(getContext(), uri);
+                if (imported.isEmpty()) { Toast.makeText(getContext(), "ไม่พบข้อความซับในไฟล์นี้", Toast.LENGTH_SHORT).show(); return; }
+                StudioSessionStore s = StudioSessionStore.get();
+                s.pushUndoSnapshot(); s.cues.clear(); s.cues.addAll(imported); refreshList();
+                Toast.makeText(getContext(), "นำเข้าซับสำเร็จ " + imported.size() + " บรรทัด", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) { Toast.makeText(getContext(), "อ่านไฟล์ SRT ไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+        });
+
     private TextView tvCount;
     private CueAdapter adapter;
     private boolean onlyUntranslated = false;
@@ -48,26 +61,20 @@ public class StudioProFragment extends Fragment {
         rv.setAdapter(adapter);
 
         v.findViewById(R.id.btn_undo).setOnClickListener(x -> {
-            if (StudioSessionStore.get().undo()) videoController = new VideoPreviewController(v, getContext());
-        if (videoController != null) videoController.syncMediaFromSession();
-        refreshList();
+            if (StudioSessionStore.get().undo()) refreshList();
         });
         v.findViewById(R.id.btn_redo).setOnClickListener(x -> {
-            if (StudioSessionStore.get().redo()) if (videoController != null) videoController.syncMediaFromSession();
-        refreshList();
+            if (StudioSessionStore.get().redo()) refreshList();
         });
-        v.findViewById(R.id.filter_all).setOnClickListener(x -> { onlyUntranslated = false; if (videoController != null) videoController.syncMediaFromSession();
-        refreshList(); });
-        v.findViewById(R.id.filter_untranslated).setOnClickListener(x -> { onlyUntranslated = true; if (videoController != null) videoController.syncMediaFromSession();
-        refreshList(); });
+        v.findViewById(R.id.filter_all).setOnClickListener(x -> { onlyUntranslated = false; refreshList(); });
+        v.findViewById(R.id.filter_untranslated).setOnClickListener(x -> { onlyUntranslated = true; refreshList(); });
         v.findViewById(R.id.btn_add_sample).setOnClickListener(x -> {
             StudioSessionStore s = StudioSessionStore.get();
             s.pushUndoSnapshot();
             int nextId = s.cues.size() + 1;
             long start = (nextId - 1) * 3000L;
             s.cues.add(new SubtitleCue(nextId, start, start + 2500L, "Sample subtitle line #" + nextId, ""));
-            if (videoController != null) videoController.syncMediaFromSession();
-        refreshList();
+            refreshList();
         });
         
         v.findViewById(R.id.btn_shift_minus).setOnClickListener(x -> shiftAllCues(-500L));
@@ -76,15 +83,14 @@ public class StudioProFragment extends Fragment {
         if (btnImp != null) btnImp.setOnClickListener(x -> srtPicker.launch(new String[]{"*/*"}));
         v.findViewById(R.id.btn_studio_export).setOnClickListener(x -> exportFromStudio());
 
-        if (videoController != null) videoController.syncMediaFromSession();
         refreshList();
+        videoController = new VideoPreviewController(v, getContext());
         return v;
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        if (videoController != null) videoController.syncMediaFromSession();
         refreshList();
     }
 
@@ -94,7 +100,6 @@ public class StudioProFragment extends Fragment {
         if (s.cues.isEmpty()) return;
         s.pushUndoSnapshot();
         for (SubtitleCue c : s.cues) c.shift(deltaMs);
-        if (videoController != null) videoController.syncMediaFromSession();
         refreshList();
         Toast.makeText(getContext(), "ขยับเวลาทั้งไฟล์ " + (deltaMs > 0 ? "+" : "") + deltaMs + " ms", Toast.LENGTH_SHORT).show();
     }
@@ -138,8 +143,7 @@ public class StudioProFragment extends Fragment {
             StudioSessionStore.get().pushUndoSnapshot();
             cue.originalText = etOrig.getText().toString();
             cue.translatedText = etThai.getText().toString();
-            if (videoController != null) videoController.syncMediaFromSession();
-        refreshList();
+            refreshList();
             dialog.dismiss();
         });
 
