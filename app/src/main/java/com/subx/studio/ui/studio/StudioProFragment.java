@@ -44,23 +44,33 @@ public class StudioProFragment extends Fragment {
         rv.setAdapter(adapter);
 
         v.findViewById(R.id.btn_undo).setOnClickListener(x -> {
-            if (StudioSessionStore.get().undo()) refreshList();
+            if (StudioSessionStore.get().undo()) videoController = new VideoPreviewController(v, getContext());
+        if (videoController != null) videoController.syncMediaFromSession();
+        refreshList();
         });
         v.findViewById(R.id.btn_redo).setOnClickListener(x -> {
-            if (StudioSessionStore.get().redo()) refreshList();
+            if (StudioSessionStore.get().redo()) if (videoController != null) videoController.syncMediaFromSession();
+        refreshList();
         });
-        v.findViewById(R.id.filter_all).setOnClickListener(x -> { onlyUntranslated = false; refreshList(); });
-        v.findViewById(R.id.filter_untranslated).setOnClickListener(x -> { onlyUntranslated = true; refreshList(); });
+        v.findViewById(R.id.filter_all).setOnClickListener(x -> { onlyUntranslated = false; if (videoController != null) videoController.syncMediaFromSession();
+        refreshList(); });
+        v.findViewById(R.id.filter_untranslated).setOnClickListener(x -> { onlyUntranslated = true; if (videoController != null) videoController.syncMediaFromSession();
+        refreshList(); });
         v.findViewById(R.id.btn_add_sample).setOnClickListener(x -> {
             StudioSessionStore s = StudioSessionStore.get();
             s.pushUndoSnapshot();
             int nextId = s.cues.size() + 1;
             long start = (nextId - 1) * 3000L;
             s.cues.add(new SubtitleCue(nextId, start, start + 2500L, "Sample subtitle line #" + nextId, ""));
-            refreshList();
+            if (videoController != null) videoController.syncMediaFromSession();
+        refreshList();
         });
+        
+        v.findViewById(R.id.btn_shift_minus).setOnClickListener(x -> shiftAllCues(-500L));
+        v.findViewById(R.id.btn_shift_plus).setOnClickListener(x -> shiftAllCues(500L));
         v.findViewById(R.id.btn_studio_export).setOnClickListener(x -> exportFromStudio());
 
+        if (videoController != null) videoController.syncMediaFromSession();
         refreshList();
         return v;
     }
@@ -68,7 +78,19 @@ public class StudioProFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (videoController != null) videoController.syncMediaFromSession();
         refreshList();
+    }
+
+    
+    private void shiftAllCues(long deltaMs) {
+        StudioSessionStore s = StudioSessionStore.get();
+        if (s.cues.isEmpty()) return;
+        s.pushUndoSnapshot();
+        for (SubtitleCue c : s.cues) c.shift(deltaMs);
+        if (videoController != null) videoController.syncMediaFromSession();
+        refreshList();
+        Toast.makeText(getContext(), "ขยับเวลาทั้งไฟล์ " + (deltaMs > 0 ? "+" : "") + deltaMs + " ms", Toast.LENGTH_SHORT).show();
     }
 
     private void refreshList() {
@@ -110,7 +132,8 @@ public class StudioProFragment extends Fragment {
             StudioSessionStore.get().pushUndoSnapshot();
             cue.originalText = etOrig.getText().toString();
             cue.translatedText = etThai.getText().toString();
-            refreshList();
+            if (videoController != null) videoController.syncMediaFromSession();
+        refreshList();
             dialog.dismiss();
         });
 
@@ -182,4 +205,17 @@ public class StudioProFragment extends Fragment {
             }
         }
     }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (videoController != null) videoController.pause();
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        if (videoController != null) videoController.release();
+    }
+
 }

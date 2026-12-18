@@ -22,6 +22,9 @@ import com.subx.studio.R;
 import com.subx.studio.memory.SystemMemoryManager;
 import com.subx.studio.security.ApiKeyTester;
 import com.subx.studio.security.SecureKeyStore;
+import com.subx.studio.transcribe.SenseVoiceBridge;
+import android.widget.ProgressBar;
+import android.widget.Button;
 
 import java.util.Collections;
 import java.util.List;
@@ -50,6 +53,39 @@ public class SettingsProFragment extends Fragment {
         SharedPreferences prefs = ctx.getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
         SecureKeyStore keyStore = new SecureKeyStore(ctx);
         SystemMemoryManager memMgr = new SystemMemoryManager(ctx);
+
+        
+        TextView tvModelStatus = v.findViewById(R.id.tv_model_status);
+        ProgressBar pbModel = v.findViewById(R.id.progress_model_dl);
+        Button btnDlModel = v.findViewById(R.id.btn_download_sensevoice);
+        boolean ready = SenseVoiceBridge.isModelReady(ctx);
+        tvModelStatus.setText(ready ? "✅ โมเดล SenseVoice พร้อมใช้งานออฟไลน์แล้ว" : "⚠️ ยังไม่ได้ดาวน์โหลดโมเดล (model.int8.onnx ~239 MB)");
+        btnDlModel.setText(ready ? "🔄 ดาวน์โหลดโมเดลใหม่" : "⬇️ ดาวน์โหลดโมเดล SenseVoice (~239 MB)");
+        btnDlModel.setOnClickListener(x -> {
+            btnDlModel.setEnabled(false);
+            pbModel.setVisibility(View.VISIBLE);
+            pbModel.setProgress(0);
+            Executors.newSingleThreadExecutor().execute(() -> {
+                try {
+                    SenseVoiceBridge.downloadModels(ctx, (txt, pct) -> {
+                        if (getActivity() != null) getActivity().runOnUiThread(() -> {
+                            tvModelStatus.setText(txt);
+                            pbModel.setProgress(pct);
+                        });
+                    });
+                    if (getActivity() != null) getActivity().runOnUiThread(() -> {
+                        tvModelStatus.setText("✅ ดาวน์โหลดสำเร็จ! โมเดล SenseVoice พร้อมใช้งานแล้ว");
+                        btnDlModel.setEnabled(true);
+                        btnDlModel.setText("🔄 ดาวน์โหลดโมเดลใหม่");
+                    });
+                } catch (Exception e) {
+                    if (getActivity() != null) getActivity().runOnUiThread(() -> {
+                        tvModelStatus.setText("❌ ดาวน์โหลดไม่สำเร็จ: " + e.getMessage());
+                        btnDlModel.setEnabled(true);
+                    });
+                }
+            });
+        });
 
         spinnerProvider.setAdapter(new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_dropdown_item, providers));
         String savedProv = prefs.getString("provider", "groq");

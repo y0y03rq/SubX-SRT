@@ -54,8 +54,12 @@
         <TextView android:id="@+id/filter_all" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ทั้งหมด" android:textColor="@color/pro_success" android:textSize="12sp" android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:background="@drawable/bg_pro_pill_success" android:layout_marginEnd="6dp"/>
         <TextView android:id="@+id/filter_untranslated" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ยังไม่แปล" android:textColor="@color/pro_warning" android:textSize="12sp" android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:background="@drawable/bg_pro_pill_warning" android:layout_marginEnd="6dp"/>
         <TextView android:id="@+id/btn_add_sample" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+ เพิ่ม Cue" android:textColor="@color/pro_info" android:textSize="12sp" android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:background="@drawable/bg_pro_pill_info"/>
+        <TextView android:id="@+id/btn_shift_minus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-0.5s" android:textColor="@color/pro_text_primary" android:textSize="12sp" android:paddingLeft="10dp" android:paddingRight="10dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:background="@drawable/bg_pro_btn_outline" android:layout_marginStart="6dp"/>
+        <TextView android:id="@+id/btn_shift_plus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+0.5s" android:textColor="@color/pro_text_primary" android:textSize="12sp" android:paddingLeft="10dp" android:paddingRight="10dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:background="@drawable/bg_pro_btn_outline" android:layout_marginStart="4dp"/>
     </LinearLayout>
 
+    
+    <include layout="@layout/view_video_preview_pro" />
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rv_cues"
         android:layout_width="match_parent"
