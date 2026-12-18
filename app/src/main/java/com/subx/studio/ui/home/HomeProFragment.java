@@ -1,11 +1,15 @@
 package com.subx.studio.ui.home;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.OpenableColumns;
@@ -22,21 +26,14 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.subx.studio.R;
-import com.subx.studio.core.CheckpointStore;
-import com.subx.studio.core.JobDatabaseHelper;
 import com.subx.studio.export.CentralizedExportEngine;
-import com.subx.studio.memory.SystemMemoryManager;
-import com.subx.studio.model.SubtitleCue;
-import com.subx.studio.model.TaskItem;
-import com.subx.studio.model.TaskStatus;
-import com.subx.studio.security.SecureKeyStore;
-import com.subx.studio.transcribe.AsrBenchmarkMetrics;
+import com.subx.studio.service.SubXForegroundService;
 import com.subx.studio.transcribe.AudioTrackInfo;
 import com.subx.studio.transcribe.StreamingAudioDecoder;
-import com.subx.studio.translate.TranslationEngine;
 import com.subx.studio.ui.StudioSessionStore;
 
 import java.io.File;
@@ -45,18 +42,30 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class HomeProFragment extends Fragment {
     private static final int REQ_PICK_MEDIA = 4001;
+    private static final int REQ_NOTIF_PERM = 5001;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final AtomicBoolean cancelled = new AtomicBoolean(false);
 
     private TextView tvSelectedFile, tvFileMeta, tvBadge, tvPercent, tvDetail;
     private TextView stepDecode, stepAsr, stepTranslate, stepExport;
     private ProgressBar progressPipeline;
     private Spinner spinnerTrack;
     private Button btnCancel;
+
+    private final BroadcastReceiver progressReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String stage = intent.getStringExtra("stage");
+            int pct = intent.getIntExtra("percent", 0);
+            String detail = intent.getStringExtra("detail");
+            boolean active = intent.getBooleanExtra("active", false);
+            if (btnCancel != null) btnCancel.setVisibility(active ? View.VISIBLE : View.GONE);
+            updateStage(stage != null ? stage : "IDLE", pct, detail != null ? detail : "");
+        }
+    };
 
     @Nullable
     @Override
@@ -76,12 +85,15 @@ public class HomeProFragment extends Fragment {
         btnCancel = v.findViewById(R.id.btn_cancel_job);
 
         v.findViewById(R.id.btn_pick_media).setOnClickListener(x -> openMediaPicker());
-        v.findViewById(R.id.btn_start_asr).setOnClickListener(x -> runAsrPipeline());
-        v.findViewById(R.id.btn_run_translate).setOnClickListener(x -> runTranslationPipeline());
+        v.findViewById(R.id.btn_start_asr).setOnClickListener(x -> startForegroundAction(SubXForegroundService.ACTION_START_ASR));
+        v.findViewById(R.id.btn_run_translate).setOnClickListener(x -> startForegroundAction(SubXForegroundService.ACTION_START_TRANSLATE));
         v.findViewById(R.id.btn_quick_export).setOnClickListener(x -> runQuickExport());
         btnCancel.setOnClickListener(x -> {
-            cancelled.set(true);
-            tvDetail.setText("กำลังยกเลิกงาน...");
+            Context ctx = getContext();
+            if (ctx != null) {
+                Intent i = new Intent(ctx, SubXForegroundService.class).setAction(SubXForegroundService.ACTION_CANCEL);
+                ctx.startService(i);
+            }
         });
 
         spinnerTrack.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -95,8 +107,59 @@ public class HomeProFragment extends Fragment {
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
 
+        requestNotifPermissionIfNeeded();
         refreshUiFromSession();
         return v;
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        Context ctx = getContext();
+        if (ctx != null) {
+            IntentFilter filter = new IntentFilter(SubXForegroundService.ACTION_PROGRESS_UPDATE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(progressReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                ctx.registerReceiver(progressReceiver, filter);
+            }
+        }
+        refreshUiFromSession();
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        Context ctx = getContext();
+        if (ctx != null) {
+            try { ctx.unregisterReceiver(progressReceiver); } catch (Exception ignored) {}
+        }
+    }
+
+    private void requestNotifPermissionIfNeeded() {
+        Context ctx = getContext();
+        if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF_PERM);
+            }
+        }
+    }
+
+    private void startForegroundAction(String action) {
+        Context ctx = getContext();
+        StudioSessionStore s = StudioSessionStore.get();
+        if (ctx == null) return;
+        if (SubXForegroundService.ACTION_START_ASR.equals(action) && s.selectedMediaUri == null) {
+            Toast.makeText(ctx, "กรุณาเลือกไฟล์สื่อก่อนครับ", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (SubXForegroundService.ACTION_START_TRANSLATE.equals(action) && s.cues.isEmpty()) {
+            Toast.makeText(ctx, "ยังไม่มีซับต้นฉบับ — กรุณาถอดเสียงหรือเพิ่ม Cue ในแท็บ Studio ก่อน", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        btnCancel.setVisibility(View.VISIBLE);
+        Intent svc = new Intent(ctx, SubXForegroundService.class).setAction(action);
+        ContextCompat.startForegroundService(ctx, svc);
     }
 
     private void openMediaPicker() {
@@ -136,105 +199,6 @@ public class HomeProFragment extends Fragment {
         }
     }
 
-    private void runAsrPipeline() {
-        Context ctx = getContext();
-        StudioSessionStore s = StudioSessionStore.get();
-        if (ctx == null || s.selectedMediaUri == null) {
-            Toast.makeText(ctx, "กรุณาเลือกไฟล์สื่อก่อนครับ", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        cancelled.set(false);
-        btnCancel.setVisibility(View.VISIBLE);
-        updateStage("DECODE", 10, "กำลังถอดรหัสเสียงแบบ Streaming 16kHz Mono...");
-
-        executor.execute(() -> {
-            JobDatabaseHelper db = new JobDatabaseHelper(ctx);
-            CheckpointStore cpStore = new CheckpointStore(ctx);
-            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8");
-            TaskItem task = new TaskItem(fp, fp, s.displayName, s.selectedMediaUri.toString());
-            task.fileSizeBytes = s.fileSizeBytes;
-            task.selectedAudioTrack = s.selectedTrackIndex;
-            task.status = TaskStatus.DECODING;
-            db.upsertJob(task);
-
-            AsrBenchmarkMetrics metrics = new AsrBenchmarkMetrics();
-            long tStart = System.currentTimeMillis();
-            List<SubtitleCue> generated = new ArrayList<>();
-            try {
-                StreamingAudioDecoder.decodeTo16kMonoStream(ctx, s.selectedMediaUri, s.selectedTrackIndex, 0L, cancelled, metrics,
-                    (pcm, chunkStartMs) -> {
-                        int idx = generated.size() + 1;
-                        long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
-                        generated.add(new SubtitleCue(idx, chunkStartMs, endMs, "[Segment #" + idx + " decoded " + (pcm.length / 16000) + "s]", ""));
-                        cpStore.saveAsrCheckpoint(fp, endMs, generated);
-                        int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
-                        task.status = TaskStatus.ASR_RUNNING;
-                        task.progressPercent = pct;
-                        db.upsertJob(task);
-                        runOnUi(() -> updateStage("ASR", pct, "กำลังประมวลผลช่วง " + (endMs / 1000) + " วินาที (" + generated.size() + " cues)"));
-                    });
-
-                metrics.endToEndTimeMs = System.currentTimeMillis() - tStart;
-                s.pushUndoSnapshot();
-                s.cues.clear();
-                s.cues.addAll(generated);
-                task.status = cancelled.get() ? TaskStatus.CANCELLED : TaskStatus.COMPLETED;
-                task.progressPercent = cancelled.get() ? task.progressPercent : 100;
-                db.upsertJob(task);
-                db.appendLog(fp, s.displayName, "ASR", "INFO", "ถอดเสียงสำเร็จ " + generated.size() + " cues", metrics.toJson().toString());
-
-                runOnUi(() -> {
-                    btnCancel.setVisibility(View.GONE);
-                    updateStage("DONE", 100, String.format(Locale.US, "เสร็จสิ้น! ได้ %d Cues • RTF %.2fx (ไปที่แท็บ Studio เพื่อตรวจ/แก้ซับ)", generated.size(), metrics.getRtf()));
-                });
-            } catch (Exception e) {
-                task.status = TaskStatus.FAILED;
-                task.errorMessage = e.getMessage();
-                db.upsertJob(task);
-                db.appendLog(fp, s.displayName, "ASR", "ERROR", "ถอดเสียงไม่สำเร็จ", e.toString());
-                runOnUi(() -> {
-                    btnCancel.setVisibility(View.GONE);
-                    updateStage("IDLE", 0, "เกิดข้อผิดพลาด: " + e.getMessage());
-                });
-            }
-        });
-    }
-
-    private void runTranslationPipeline() {
-        Context ctx = getContext();
-        StudioSessionStore s = StudioSessionStore.get();
-        if (ctx == null || s.cues.isEmpty()) {
-            Toast.makeText(ctx, "ยังไม่มีซับต้นฉบับ — กรุณาถอดเสียงหรือเพิ่ม Cue ในแท็บ Studio ก่อน", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        SharedPreferences prefs = ctx.getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
-        String provider = prefs.getString("provider", "groq");
-        String apiKey = new SecureKeyStore(ctx).getActiveKey(provider);
-        if (apiKey.isEmpty()) {
-            Toast.makeText(ctx, "กรุณาใส่ API Key ในแท็บ Settings ก่อนแปลครับ", Toast.LENGTH_LONG).show();
-            return;
-        }
-        updateStage("TRANSLATE", 30, "กำลังแปลซับภาษาไทยแบบ Batch + ตรวจสอบ Cue ID...");
-        executor.execute(() -> {
-            try {
-                SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(ctx).compileForTranslation("Global", 4000);
-                TranslationEngine.Config cfg = new TranslationEngine.Config();
-                cfg.baseUrl = "gemini".equals(provider)
-                    ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                    : "https://api.groq.com/openai/v1/chat/completions";
-                cfg.apiKey = apiKey;
-                cfg.model = prefs.getString("model", "llama-3.3-70b-versatile");
-                cfg.systemPrompt = mem.prompt;
-                s.pushUndoSnapshot();
-                TranslationEngine.TranslationResult res = new TranslationEngine().translateCues(s.cues, cfg);
-                String msg = "แปลสำเร็จ " + res.translatedCount + " บรรทัด" + (res.isPartialWarning() ? " (เตือน: ตกหล่น " + res.missingCount + ")" : "");
-                runOnUi(() -> updateStage("DONE", 100, msg));
-            } catch (Exception e) {
-                runOnUi(() -> updateStage("IDLE", 0, "แปลไม่สำเร็จ: " + e.getMessage()));
-            }
-        });
-    }
-
     private void runQuickExport() {
         Context ctx = getContext();
         StudioSessionStore s = StudioSessionStore.get();
@@ -263,6 +227,7 @@ public class HomeProFragment extends Fragment {
     private void updateStage(String stage, int percent, String detail) {
         StudioSessionStore s = StudioSessionStore.get();
         s.activeStage = stage; s.progressPercent = percent; s.statusDetail = detail;
+        if (progressPipeline == null) return;
         progressPipeline.setProgress(percent);
         tvPercent.setText(percent + "%");
         tvDetail.setText(detail);
