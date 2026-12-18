@@ -92,6 +92,22 @@ public class JobDatabaseHelper extends SQLiteOpenHelper {
         return list;
     }
 
+    
+    public synchronized void upsertJob(String name, String fp, String engineName, int progress, String status) {
+        TaskItem t = new TaskItem(fp, fp, name, "");
+        t.currentStage = engineName;
+        t.progressPercent = progress;
+        try { t.status = TaskStatus.valueOf("DONE".equals(status) ? "COMPLETED" : "ERROR".equals(status) ? "FAILED" : "ASR_RUNNING"); }
+        catch (Exception e) { t.status = TaskStatus.QUEUED; }
+        upsertJob(t);
+    }
+
+    public synchronized int getJobCount() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM " + TABLE_TASKS, null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
     public synchronized void deleteTask(String taskId) {
         getWritableDatabase().delete(TABLE_TASKS, "task_id = ?", new String[]{taskId});
     }

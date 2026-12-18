@@ -18,6 +18,8 @@ public class SubtitleCue {
         this.translatedText = translatedText != null ? translatedText : "";
     }
 
+    public void shift(long deltaMs) { this.startMs = Math.max(0, this.startMs + deltaMs); this.endMs = Math.max(this.startMs, this.endMs + deltaMs); }
+
     public boolean hasValidTiming() {
         return startMs >= 0 && endMs > startMs;
     }

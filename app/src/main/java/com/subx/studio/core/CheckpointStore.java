@@ -64,6 +64,24 @@ public class CheckpointStore {
         }
     }
 
+    
+    public static int loadInto(Context ctx, String key, List<SubtitleCue> target) {
+        CheckpointData d = new CheckpointStore(ctx).loadAsrCheckpoint(key);
+        if (d == null || d.cues == null) return 0;
+        int n = Math.min(d.cues.size(), target.size());
+        for (int i = 0; i < n; i++) target.get(i).translatedText = d.cues.get(i).translatedText;
+        return n;
+    }
+
+    public static void save(Context ctx, String key, List<SubtitleCue> cues) {
+        new CheckpointStore(ctx).saveAsrCheckpoint(key, 0L, cues);
+    }
+
+    public static void clear(Context ctx, String key) {
+        File f = new File(new File(ctx.getFilesDir(), "checkpoints"), key + "_asr.json");
+        if (f.exists()) f.delete();
+    }
+
     public static class CheckpointData {
         public final long lastProcessedMs;
         public final List<SubtitleCue> cues;
