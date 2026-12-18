@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/pro_bg_surface"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tv_sheet_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="แก้ไข Cue #1"
+        android:textColor="@color/pro_text_primary"
+        android:textSize="17sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tv_sheet_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFamily="monospace"
+        android:textColor="@color/pro_emerald"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="10dp"
+        android:weightSum="2">
+        <Button android:id="@+id/btn_nudge_minus" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_pro_btn_outline" android:text="-100 ms" android:textColor="@color/pro_text_primary"/>
+        <Button android:id="@+id/btn_nudge_plus" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_pro_btn_outline" android:text="+100 ms" android:textColor="@color/pro_text_primary"/>
+    </LinearLayout>
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="ต้นฉบับ (Original)" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
+    <EditText
+        android:id="@+id/et_edit_original"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_pro_input"
+        android:padding="10dp"
+        android:textColor="@color/pro_text_primary"
+        android:textSize="14sp" />
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="คำแปลภาษาไทย (Thai)" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
+    <EditText
+        android:id="@+id/et_edit_thai"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_pro_input"
+        android:padding="10dp"
+        android:textColor="@color/pro_text_primary"
+        android:textSize="14sp" />
+
+    <Button
+        android:id="@+id/btn_save_cue"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/bg_pro_btn_primary"
+        android:text="บันทึกการแก้ไข"
+        android:textColor="@color/pro_bg_primary"
+        android:textStyle="bold" />
+</LinearLayout>

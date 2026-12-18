@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pro_bg_primary">#111315</color>
+    <color name="pro_bg_surface">#1A1D21</color>
+    <color name="pro_bg_elevated">#23272D</color>
+    <color name="pro_border">#2E343D</color>
+    <color name="pro_emerald">#10B981</color>
+    <color name="pro_emerald_dark">#059669</color>
+    <color name="pro_emerald_tint">#1F10B981</color>
+    <color name="pro_teal">#14B8A6</color>
+    <color name="pro_text_primary">#F3F4F6</color>
+    <color name="pro_text_secondary">#9CA3AF</color>
+    <color name="pro_text_muted">#6B7280</color>
+    <color name="pro_success">#10B981</color>
+    <color name="pro_warning">#F59E0B</color>
+    <color name="pro_error">#EF4444</color>
+    <color name="pro_info">#38BDF8</color>
+    <color name="pro_warning_tint">#26F59E0B</color>
+    <color name="pro_error_tint">#26EF4444</color>
+    <color name="pro_info_tint">#2638BDF8</color>
+</resources>

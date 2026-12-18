@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SubXStudioPro" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/pro_emerald</item>
+        <item name="colorSecondary">@color/pro_teal</item>
+        <item name="android:colorBackground">@color/pro_bg_primary</item>
+        <item name="colorSurface">@color/pro_bg_surface</item>
+        <item name="colorOnPrimary">@color/pro_bg_primary</item>
+        <item name="colorOnBackground">@color/pro_text_primary</item>
+        <item name="colorOnSurface">@color/pro_text_primary</item>
+        <item name="android:statusBarColor">@color/pro_bg_primary</item>
+        <item name="android:navigationBarColor">@color/pro_bg_surface</item>
+    </style>
+</resources>

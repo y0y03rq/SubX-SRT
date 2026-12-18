@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_pro_card"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:layout_marginBottom="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <TextView
+            android:id="@+id/tv_cue_id"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="#1"
+            android:textColor="@color/pro_emerald"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:layout_marginEnd="8dp" />
+
+        <TextView
+            android:id="@+id/tv_cue_time"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="monospace"
+            android:text="00:00:00,000 → 00:00:02,500"
+            android:textColor="@color/pro_text_muted"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tv_cue_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_pro_pill_success"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="แปลแล้ว"
+            android:textColor="@color/pro_success"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tv_cue_original"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Original text"
+        android:textColor="@color/pro_text_secondary"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tv_cue_translated"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="คำแปลภาษาไทย"
+        android:textColor="@color/pro_text_primary"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+</LinearLayout>

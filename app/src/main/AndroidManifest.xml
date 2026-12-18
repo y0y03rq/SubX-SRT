@@ -19,7 +19,7 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                
             </intent-filter>
         </activity>
 
@@ -28,5 +28,16 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
             <service android:name=".core.SubXForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
+    
+        <activity
+            android:name="com.subx.studio.ui.SubXStudioProActivity"
+            android:exported="true"
+            android:theme="@style/Theme.SubXStudioPro">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
     </application>
 </manifest>
