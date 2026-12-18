@@ -65,7 +65,7 @@ public class SubXForegroundService extends Service {
             CheckpointStore cpStore = new CheckpointStore(this);
             if (s.selectedMediaUri == null) { publishState("IDLE", 0, "ไม่พบไฟล์สื่อ", false); finishService(wl); return; }
 
-            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8");
+            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8-vad");
             CheckpointStore.CheckpointData prev = cpStore.loadAsrCheckpoint(fp);
             long resumeMs = (prev != null && prev.lastProcessedMs > 0) ? prev.lastProcessedMs : 0L;
 
@@ -95,7 +95,7 @@ public class SubXForegroundService extends Service {
                         int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
                         task.status = TaskStatus.ASR_RUNNING; task.progressPercent = pct;
                         db.upsertJob(task);
-                        publishState("ASR", pct, "SenseVoice: ช่วง " + (endMs / 1000) + " วิ (" + generated.size() + " cues)", true);
+                        publishState("ASR", pct, "SenseVoice+VAD: ช่วง " + (endMs / 1000) + " วิ (" + generated.size() + " cues)", true);
                     });
 
                 metrics.endToEndTimeMs = System.currentTimeMillis() - tStart;

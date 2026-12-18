@@ -76,8 +76,7 @@ public class SenseVoiceBridge {
         try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
             byte[] buf = new byte[16384];
             long readSum = 0;
-            int n;
-            int lastPct = -1;
+            int n, lastPct = -1;
             while ((n = is.read(buf)) > 0) {
                 fos.write(buf, 0, n);
                 readSum += n;
