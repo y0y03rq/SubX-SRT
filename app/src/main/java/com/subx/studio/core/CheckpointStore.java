@@ -8,51 +8,68 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.List;
 
-public final class CheckpointStore {
-    private static File fileFor(Context ctx, String key) {
-        File dir = new File(ctx.getFilesDir(), "checkpoints");
-        if (!dir.exists()) dir.mkdirs();
-        String safe = key.replaceAll("[^a-zA-Z0-9._-]", "_");
-        return new File(dir, safe + ".json");
+public class CheckpointStore {
+    private final File checkpointDir;
+
+    public CheckpointStore(Context context) {
+        this.checkpointDir = new File(context.getFilesDir(), "checkpoints");
+        if (!checkpointDir.exists()) checkpointDir.mkdirs();
     }
 
-    public static int loadInto(Context ctx, String key, List<SubtitleCue> cues) {
-        File f = fileFor(ctx, key);
-        if (!f.exists()) return 0;
-        int restored = 0;
-        try (FileInputStream fis = new FileInputStream(f)) {
-            byte[] buf = new byte[(int) f.length()];
-            int n = fis.read(buf);
-            if (n <= 0) return 0;
-            JSONArray arr = new JSONArray(new String(buf, 0, n, StandardCharsets.UTF_8));
-            int lim = Math.min(arr.length(), cues.size());
-            for (int i = 0; i < lim; i++) {
-                JSONObject o = arr.getJSONObject(i);
-                String th = o.optString("th", "");
-                if (!th.isEmpty() && cues.get(i).originalText.equals(o.optString("orig", ""))) {
-                    cues.get(i).translatedText = th;
-                    restored++;
-                }
-            }
-        } catch (Exception ignored) {}
-        return restored;
-    }
-
-    public static void save(Context ctx, String key, List<SubtitleCue> cues) {
+    public static String computeFingerprint(String uriString, long fileSize, int audioTrack, String modelVersion) {
         try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest((uriString + "|" + fileSize + "|" + audioTrack + "|" + modelVersion).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 16 && i < hash.length; i++) sb.append(String.format("%02x", hash[i]));
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf((uriString + fileSize + audioTrack + modelVersion).hashCode());
+        }
+    }
+
+    public void saveAsrCheckpoint(String fingerprint, long lastProcessedMs, List<SubtitleCue> cues) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("fingerprint", fingerprint);
+            root.put("lastProcessedMs", lastProcessedMs);
             JSONArray arr = new JSONArray();
-            for (SubtitleCue c : cues) {
-                arr.put(new JSONObject().put("orig", c.originalText).put("th", c.translatedText == null ? "" : c.translatedText));
-            }
-            try (FileOutputStream fos = new FileOutputStream(fileFor(ctx, key))) {
-                fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+            for (SubtitleCue cue : cues) arr.put(cue.toJson());
+            root.put("cues", arr);
+            try (FileOutputStream fos = new FileOutputStream(new File(checkpointDir, fingerprint + "_asr.json"))) {
+                fos.write(root.toString().getBytes(StandardCharsets.UTF_8));
             }
         } catch (Exception ignored) {}
     }
 
-    public static void clear(Context ctx, String key) {
-        try { File f = fileFor(ctx, key); if (f.exists()) f.delete(); } catch (Exception ignored) {}
+    public CheckpointData loadAsrCheckpoint(String fingerprint) {
+        File file = new File(checkpointDir, fingerprint + "_asr.json");
+        if (!file.exists()) return null;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] data = new byte[(int) file.length()];
+            int read = fis.read(data);
+            JSONObject root = new JSONObject(new String(data, 0, Math.max(0, read), StandardCharsets.UTF_8));
+            JSONArray arr = root.optJSONArray("cues");
+            List<SubtitleCue> cues = new ArrayList<>();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) cues.add(SubtitleCue.fromJson(arr.getJSONObject(i)));
+            }
+            return new CheckpointData(root.optLong("lastProcessedMs", 0L), cues);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static class CheckpointData {
+        public final long lastProcessedMs;
+        public final List<SubtitleCue> cues;
+        public CheckpointData(long lastProcessedMs, List<SubtitleCue> cues) {
+            this.lastProcessedMs = lastProcessedMs;
+            this.cues = cues;
+        }
     }
 }

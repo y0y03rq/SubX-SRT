@@ -1,0 +1,116 @@
+package com.subx.studio.export;
+
+import com.subx.studio.model.SubtitleCue;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+public class CentralizedExportEngine {
+    public enum ContentMode { ORIGINAL, THAI, BOTH }
+
+    public static class ValidationReport {
+        public final List<String> warnings = new ArrayList<>();
+        public final List<String> errors = new ArrayList<>();
+        public boolean isValid() { return errors.isEmpty(); }
+    }
+
+    public static ValidationReport validate(List<SubtitleCue> cues, ContentMode mode) {
+        ValidationReport rep = new ValidationReport();
+        if (cues == null || cues.isEmpty()) {
+            rep.errors.add("ไม่มี Subtitle Cue สำหรับส่งออก");
+            return rep;
+        }
+        long prevEnd = -1;
+        for (SubtitleCue c : cues) {
+            if (!c.hasValidTiming()) rep.errors.add("Cue #" + c.cueId + " มี timestamp ไม่ถูกต้อง");
+            if (prevEnd > c.startMs) rep.warnings.add("Cue #" + c.cueId + " ทับซ้อนกับ cue ก่อนหน้า");
+            if ((mode == ContentMode.THAI || mode == ContentMode.BOTH) && c.translatedText.trim().isEmpty()) {
+                rep.warnings.add("Cue #" + c.cueId + " ยังไม่มีคำแปลภาษาไทย");
+            }
+            prevEnd = c.endMs;
+        }
+        return rep;
+    }
+
+    public static File exportAllToFolder(File rootOutputDir, String mediaBaseName, List<SubtitleCue> cues, boolean createZip) throws Exception {
+        File mediaDir = new File(rootOutputDir, sanitize(mediaBaseName));
+        File origDir = new File(mediaDir, "Original");
+        File thaiDir = new File(mediaDir, "Thai");
+        origDir.mkdirs(); thaiDir.mkdirs();
+
+        writeText(new File(origDir, "original.srt"), toSrt(cues, false));
+        writeText(new File(origDir, "original.vtt"), toVtt(cues, false));
+        writeText(new File(origDir, "original.txt"), toTxt(cues, false));
+
+        writeText(new File(thaiDir, "thai.srt"), toSrt(cues, true));
+        writeText(new File(thaiDir, "thai.vtt"), toVtt(cues, true));
+        writeText(new File(thaiDir, "thai.txt"), toTxt(cues, true));
+
+        if (createZip) {
+            File zipFile = new File(mediaDir, sanitize(mediaBaseName) + ".zip");
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zipFile))) {
+                zipFolder(origDir, "Original/", zos);
+                zipFolder(thaiDir, "Thai/", zos);
+            }
+        }
+        return mediaDir;
+    }
+
+    public static String toSrt(List<SubtitleCue> cues, boolean thai) {
+        StringBuilder sb = new StringBuilder();
+        int idx = 1;
+        for (SubtitleCue c : cues) {
+            String txt = thai ? c.translatedText : c.originalText;
+            sb.append(idx++).append("\n")
+              .append(fmtTime(c.startMs, ',')).append(" --> ").append(fmtTime(c.endMs, ',')).append("\n")
+              .append(txt).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    public static String toVtt(List<SubtitleCue> cues, boolean thai) {
+        StringBuilder sb = new StringBuilder("WEBVTT\n\n");
+        for (SubtitleCue c : cues) {
+            String txt = thai ? c.translatedText : c.originalText;
+            sb.append(fmtTime(c.startMs, '.')).append(" --> ").append(fmtTime(c.endMs, '.')).append("\n")
+              .append(txt).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    public static String toTxt(List<SubtitleCue> cues, boolean thai) {
+        StringBuilder sb = new StringBuilder();
+        for (SubtitleCue c : cues) sb.append(thai ? c.translatedText : c.originalText).append("\n");
+        return sb.toString();
+    }
+
+    private static String fmtTime(long ms, char sep) {
+        long h = ms / 3600000, m = (ms % 3600000) / 60000, s = (ms % 60000) / 1000, r = ms % 1000;
+        return String.format(Locale.US, "%02d:%02d:%02d%c%03d", h, m, s, sep, r);
+    }
+
+    private static String sanitize(String name) {
+        return name.replaceAll("[^a-zA-Z0-9._\\-ก-๙]", "_");
+    }
+
+    private static void writeText(File f, String content) throws Exception {
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void zipFolder(File dir, String prefix, ZipOutputStream zos) throws Exception {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            zos.putNextEntry(new ZipEntry(prefix + f.getName()));
+            try (FileInputStream fis = new FileInputStream(f)) {
+                byte[] buf = new byte[4096]; int n;
+                while ((n = fis.read(buf)) > 0) zos.write(buf, 0, n);
+            }
+            zos.closeEntry();
+        }
+    }
+}

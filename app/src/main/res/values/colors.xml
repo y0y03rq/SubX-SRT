@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#0B1120</color>
-    <color name="surface_dark">#131C2E</color>
-    <color name="surface_card">#1B273D</color>
-    <color name="border_subtle">#27354F</color>
-    <color name="ink_primary">#F1F5F9</color>
-    <color name="ink_muted">#94A3B8</color>
-    <color name="brand_primary">#38BDF8</color>
-    <color name="brand_accent">#818CF8</color>
-    <color name="status_ok">#10B981</color>
-    <color name="status_warn">#F59E0B</color>
-    <color name="status_danger">#F43F5E</color>
+    <color name="bg_primary">#111315</color>
+    <color name="bg_surface">#1A1D21</color>
+    <color name="bg_surface_elevated">#23272D</color>
+    <color name="border_subtle">#2E343D</color>
+    <color name="accent_emerald">#10B981</color>
+    <color name="accent_emerald_dark">#059669</color>
+    <color name="accent_teal">#14B8A6</color>
+    <color name="text_primary">#F3F4F6</color>
+    <color name="text_secondary">#9CA3AF</color>
+    <color name="text_muted">#6B7280</color>
+    <color name="status_success">#10B981</color>
+    <color name="status_warning">#F59E0B</color>
+    <color name="status_error">#EF4444</color>
+    <color name="status_info">#38BDF8</color>
 </resources>

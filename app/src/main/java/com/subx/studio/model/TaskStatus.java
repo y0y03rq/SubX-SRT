@@ -1,0 +1,6 @@
+package com.subx.studio.model;
+
+public enum TaskStatus {
+    QUEUED, DECODING, ASR_RUNNING, TRANSLATING, VALIDATING, EXPORTING,
+    PAUSED, COMPLETED, PARTIAL_WARNING, FAILED, CANCELLED
+}
