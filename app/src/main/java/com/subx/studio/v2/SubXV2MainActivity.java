@@ -110,7 +110,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         topBar.setPadding(dp(16), dp(14), dp(16), dp(12));
         topBar.setBackgroundColor(CARD_BG);
         topBar.addView(makeText("SubX Studio Pro", 18, TEXT_MAIN, true), new LinearLayout.LayoutParams(0, -2, 1f));
-        topBar.addView(makeBadge("v2.2.4", EMERALD, EMERALD_DARK_TEXT));
+        topBar.addView(makeBadge("v2.2.5", EMERALD, EMERALD_DARK_TEXT));
         root.addView(topBar);
 
         ScrollView sv = new ScrollView(this);

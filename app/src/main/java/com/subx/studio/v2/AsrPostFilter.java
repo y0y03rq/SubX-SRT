@@ -12,6 +12,13 @@ import java.util.regex.Pattern;
 public class AsrPostFilter {
 
     private static final Pattern PUNCT_ONLY = Pattern.compile("^[\\s\\.。,、\\?？!！…\\-~—_]+$");
+    // ตัดเสียงคราง/ลมหายใจสั้นๆ เช่น あー, あっ, んっ, はぁ, ふぅ, うっ, おっ, …… (ไม่ตัดคำพูดจริงเช่น はい, いや, いいよ)
+    private static final Pattern VOCAL_MOAN_ONLY = Pattern.compile(
+        "^[あぁうぅおぉんっアァウゥオォンッー〜~…\\.。,、!！\\?？\\s]+$"
+    );
+    private static final Pattern BREATH_SIGH = Pattern.compile(
+        "^(?:(?:はぁ|はあ|はっ|ふぅ|ふう|ふっ|ひっ|ひぃ|やぁ|やっ|あん|んあ|あっ|うっ|おっ|んっ|嗯|啊|哦|唔|응|아|으)[ー〜~っ…\\.。,、!！\\?？\\s]*){1,5}$"
+    );
     private static final Pattern LATIN_SHORT = Pattern.compile("^[A-Za-z0-9\\s\\.。,!\\?]{1,12}$");
 
     private static final Set<String> HALLUCINATIONS = new HashSet<>(Arrays.asList(
@@ -48,6 +55,8 @@ public class AsrPostFilter {
             String t = c.originalText.trim();
             if (t.isEmpty()) continue;
             if (PUNCT_ONLY.matcher(t).matches()) continue;
+            if (VOCAL_MOAN_ONLY.matcher(t).matches()) continue;
+            if (BREATH_SIGH.matcher(t).matches()) continue;
             if (HALLUCINATIONS.contains(t.toLowerCase())) continue;
             if (nonLatinTarget && LATIN_SHORT.matcher(t).matches()) continue;
             if (t.equals(prevText) && prevEnd >= 0 && (c.startMs - prevEnd) < 1500) continue;

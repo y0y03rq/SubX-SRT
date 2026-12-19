@@ -28,6 +28,9 @@ import java.util.regex.Pattern;
 
 public class V2AiTranslator {
 
+    private static final Pattern HAS_JP_CHAR = Pattern.compile("[\\u3040-\\u30FF\\u4E00-\\u9FFF]");
+    private static final Pattern ELLIPSIS_ONLY = Pattern.compile("^[\\.。…\\s\\-~—]+$");
+
     public interface ProgressListener {
         void onBatch(int done, int total, String providerName);
     }
@@ -114,6 +117,49 @@ public class V2AiTranslator {
             if (firstError.get() != null && !cancelled.get()) throw firstError.get();
         } finally {
             pool.shutdownNow();
+        }
+
+        // Pass 2: สแกนหาบรรทัดที่แปลหลุด (ว่าง / เป็น ... / มีตัวอักษรญี่ปุ่นหลงเหลือ) แล้วแปลซ่อมอัตโนมัติ
+        if (!cancelled.get()) {
+            try {
+                List<Integer> badIdx = new ArrayList<>();
+                for (int i = 0; i < total; i++) {
+                    String tr = cues.get(i).translatedText == null ? "" : cues.get(i).translatedText.trim();
+                    if (tr.equalsIgnoreCase("[SKIP]")) continue;
+                    if (tr.isEmpty() || ELLIPSIS_ONLY.matcher(tr).matches() || HAS_JP_CHAR.matcher(tr).find()) {
+                        badIdx.add(i);
+                    }
+                }
+                if (!badIdx.isEmpty()) {
+                    String repairSys =
+                        "คุณคือนักแปลซับไตเติลมืออาชีพ ซ่อมแซมคำแปลบรรทัดต่อไปนี้ให้เป็นภาษาไทย 100% เป็นธรรมชาติตามบริบท\n" +
+                        "กฎเหล็ก: 1) ห้ามมีตัวอักษรญี่ปุ่น (ฮิรางานะ คาตาคานะ คันจิ) เหลือแม้แต่ตัวเดียว 2) ห้ามตอบเป็น ... แทนคำพูด " +
+                        "3) หากต้นฉบับเป็นเพียงเสียงอุทาน/ลมหายใจไม่มีความหมายให้ตอบ [SKIP] 4) คงเลข [หมายเลข] ให้ครบทุกบรรทัด";
+                    V2Store.AiProfile repairProf = (fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary;
+                    if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
+                        for (int b = 0; b < badIdx.size() && !cancelled.get(); b += 15) {
+                            int bEnd = Math.min(badIdx.size(), b + 15);
+                            StringBuilder msg = new StringBuilder();
+                            for (int k = b; k < bEnd; k++) {
+                                int ci = badIdx.get(k);
+                                msg.append("[").append(ci + 1).append("] ")
+                                   .append(cues.get(ci).originalText.replace("\n", " ").trim()).append("\n");
+                            }
+                            if (listener != null) listener.onBatch(total, total, "กำลังแปลซ่อม " + badIdx.size() + " บรรทัด (" + repairProf.name + ")");
+                            String rep = callProfileWithKeyRotation(repairProf, repairSys, msg.toString());
+                            Map<Integer, String> fixed = parseNumberedLines(rep);
+                            for (int k = b; k < bEnd; k++) {
+                                int ci = badIdx.get(k);
+                                String f = fixed.get(ci + 1);
+                                if (f != null && !f.trim().isEmpty()) {
+                                    String cleanF = f.trim();
+                                    cues.get(ci).translatedText = cleanF.equalsIgnoreCase("[SKIP]") ? "[SKIP]" : ThaiNaturalizerBridge.polish(cleanF);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
         }
         return usedProvider.get();
     }

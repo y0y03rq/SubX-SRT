@@ -372,6 +372,8 @@ public class V2Store {
             else if ("dual".equals(type)) out = (!orig.isEmpty() && !th.isEmpty()) ? (orig + "\n" + th) : (!th.isEmpty() ? th : orig);
             else out = !th.isEmpty() ? th : orig;
             if (out.isEmpty()) continue;
+            if (th.equalsIgnoreCase("[SKIP]") || out.equalsIgnoreCase("[SKIP]")) continue;
+            if (!"original".equals(type) && out.matches("^[\\.。…\\s\\-~—]+$")) continue;
 
             if ("txt".equalsIgnoreCase(format)) {
                 sb.append(out).append("\n");
