@@ -16,6 +16,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -43,8 +44,8 @@ public class V2Store {
         public String type; // "nvidia", "groq", "gemini", "custom"
         public String baseUrl;
         public String model;
-        public String apiKey; // รองรับหลายคีย์คั่นด้วยจุลภาค (,)
-        public String testStatus; // "", "OK", "FAIL"
+        public String apiKey; // ใส่หลายคีย์คั่นด้วยจุลภาค (,) ได้
+        public String testStatus;
 
         public JSONObject toJson(boolean includeKey) throws Exception {
             JSONObject o = new JSONObject();
@@ -101,7 +102,7 @@ public class V2Store {
     public String sceneContext = "";
     public String systemMemory = "";
     public String customPrompt = DEFAULT_PROMPT;
-    public String defaultExportType = "thai"; // thai, original, dual
+    public String defaultExportType = "thai";
     public String defaultPrefix = "th_";
     public boolean isServiceRunning = false;
 
@@ -210,9 +211,81 @@ public class V2Store {
         notifyChanged();
     }
 
+    public void saveJobsHistory(Context ctx) {
+        try {
+            JSONArray arr = new JSONArray();
+            int count = 0;
+            for (JobItem j : jobs) {
+                if (!STATE_COMPLETED.equals(j.state)) continue;
+                if (count++ >= 40) break;
+                JSONObject o = new JSONObject();
+                o.put("id", j.id);
+                o.put("uriString", j.uriString == null ? "" : j.uriString);
+                o.put("displayName", j.displayName == null ? "" : j.displayName);
+                o.put("isSrtOnly", j.isSrtOnly);
+                o.put("state", j.state);
+                o.put("progress", j.progress);
+                o.put("statusDetail", j.statusDetail == null ? "" : j.statusDetail);
+                o.put("asrUsed", j.asrUsed == null ? "" : j.asrUsed);
+                o.put("translatorUsed", j.translatorUsed == null ? "" : j.translatorUsed);
+                o.put("updatedAt", j.updatedAt);
+                JSONArray cArr = new JSONArray();
+                if (j.cues != null) {
+                    for (SubtitleCue c : j.cues) {
+                        JSONObject co = new JSONObject();
+                        co.put("i", c.index); co.put("s", c.startMs); co.put("e", c.endMs);
+                        co.put("o", c.originalText == null ? "" : c.originalText);
+                        co.put("t", c.translatedText == null ? "" : c.translatedText);
+                        cArr.put(co);
+                    }
+                }
+                o.put("cues", cArr);
+                arr.put(o);
+            }
+            File f = new File(ctx.getFilesDir(), "v2_jobs.json");
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public void loadJobsHistory(Context ctx) {
+        try {
+            File f = new File(ctx.getFilesDir(), "v2_jobs.json");
+            if (!f.exists()) return;
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line; while ((line = br.readLine()) != null) sb.append(line);
+            }
+            JSONArray arr = new JSONArray(sb.toString());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                JobItem j = new JobItem();
+                j.id = o.optString("id", UUID.randomUUID().toString());
+                j.uriString = o.optString("uriString", "");
+                j.displayName = o.optString("displayName", "video");
+                j.isSrtOnly = o.optBoolean("isSrtOnly", false);
+                j.state = o.optString("state", STATE_COMPLETED);
+                j.progress = o.optInt("progress", 100);
+                j.statusDetail = o.optString("statusDetail", "");
+                j.asrUsed = o.optString("asrUsed", "");
+                j.translatorUsed = o.optString("translatorUsed", "");
+                j.updatedAt = o.optLong("updatedAt", System.currentTimeMillis());
+                JSONArray cArr = o.optJSONArray("cues");
+                if (cArr != null) {
+                    for (int k = 0; k < cArr.length(); k++) {
+                        JSONObject co = cArr.getJSONObject(k);
+                        j.cues.add(new SubtitleCue(co.optInt("i", k + 1), co.optLong("s", 0), co.optLong("e", 0), co.optString("o", ""), co.optString("t", "")));
+                    }
+                }
+                jobs.add(j);
+            }
+        } catch (Exception ignored) {}
+    }
+
     public String exportBackupJson(Context ctx, boolean includeKeys) throws Exception {
         JSONObject root = new JSONObject();
-        root.put("version", "2.0");
+        root.put("version", "2.1.0");
         root.put("exportedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
         root.put("primaryProfileId", primaryProfileId);
         root.put("fallbackProfileId", fallbackProfileId);
@@ -228,17 +301,15 @@ public class V2Store {
         for (AiProfile p : profiles) arr.put(p.toJson(includeKeys));
         root.put("profiles", arr);
 
-        String content = root.toString(2);
         String fname = "subx_v2_backup_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".json";
-        return saveTextToDownloads(ctx, "SubX_Backup", fname, "application/json", content);
+        return saveTextToDownloads(ctx, "SubX_Backup", fname, "application/json", root.toString(2));
     }
 
     public void importBackupJson(Context ctx, Uri uri) throws Exception {
         StringBuilder sb = new StringBuilder();
         try (InputStream is = ctx.getContentResolver().openInputStream(uri);
              BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line).append("\n");
+            String line; while ((line = br.readLine()) != null) sb.append(line).append("\n");
         }
         JSONObject root = new JSONObject(sb.toString());
         primaryProfileId = root.optString("primaryProfileId", primaryProfileId);
@@ -327,9 +398,7 @@ public class V2Store {
         for (String b : blocks) {
             String[] lines = b.trim().split("\n");
             int arrowLine = -1;
-            for (int i = 0; i < lines.length; i++) {
-                if (lines[i].contains("-->")) { arrowLine = i; break; }
-            }
+            for (int i = 0; i < lines.length; i++) if (lines[i].contains("-->")) { arrowLine = i; break; }
             if (arrowLine < 0) continue;
             String[] times = lines[arrowLine].split("-->");
             if (times.length < 2) continue;
@@ -339,10 +408,7 @@ public class V2Store {
                 if (txt.length() > 0) txt.append("\n");
                 txt.append(lines[i].trim());
             }
-            if (txt.length() > 0) {
-                SubtitleCue cue = new SubtitleCue(idx++, st, en, txt.toString(), "");
-                list.add(cue);
-            }
+            if (txt.length() > 0) list.add(new SubtitleCue(idx++, st, en, txt.toString(), ""));
         }
         return list;
     }
@@ -359,79 +425,4 @@ public class V2Store {
         } catch (Exception ignored) {}
         return 0L;
     }
-
-    public void saveJobsHistory(Context ctx) {
-        try {
-            JSONArray arr = new JSONArray();
-            int count = 0;
-            for (JobItem j : jobs) {
-                if (!STATE_COMPLETED.equals(j.state)) continue;
-                if (count++ >= 40) break; // เก็บสูงสุด 40 งานล่าสุด
-                JSONObject o = new JSONObject();
-                o.put("id", j.id);
-                o.put("uriString", j.uriString == null ? "" : j.uriString);
-                o.put("displayName", j.displayName == null ? "" : j.displayName);
-                o.put("isSrtOnly", j.isSrtOnly);
-                o.put("state", j.state);
-                o.put("progress", j.progress);
-                o.put("statusDetail", j.statusDetail == null ? "" : j.statusDetail);
-                o.put("asrUsed", j.asrUsed == null ? "" : j.asrUsed);
-                o.put("translatorUsed", j.translatorUsed == null ? "" : j.translatorUsed);
-                o.put("updatedAt", j.updatedAt);
-                JSONArray cArr = new JSONArray();
-                if (j.cues != null) {
-                    for (SubtitleCue c : j.cues) {
-                        JSONObject co = new JSONObject();
-                        co.put("i", c.index);
-                        co.put("s", c.startMs);
-                        co.put("e", c.endMs);
-                        co.put("o", c.originalText == null ? "" : c.originalText);
-                        co.put("t", c.translatedText == null ? "" : c.translatedText);
-                        cArr.put(co);
-                    }
-                }
-                o.put("cues", cArr);
-                arr.put(o);
-            }
-            File f = new File(ctx.getFilesDir(), "v2_jobs.json");
-            try (FileOutputStream fos = new FileOutputStream(f)) {
-                fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
-            }
-        } catch (Exception ignored) {}
-    }
-
-    public void loadJobsHistory(Context ctx) {
-        try {
-            File f = new File(ctx.getFilesDir(), "v2_jobs.json");
-            if (!f.exists()) return;
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(new java.io.FileInputStream(f), StandardCharsets.UTF_8))) {
-                String line; while ((line = br.readLine()) != null) sb.append(line);
-            }
-            JSONArray arr = new JSONArray(sb.toString());
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                JobItem j = new JobItem();
-                j.id = o.optString("id", UUID.randomUUID().toString());
-                j.uriString = o.optString("uriString", "");
-                j.displayName = o.optString("displayName", "video");
-                j.isSrtOnly = o.optBoolean("isSrtOnly", false);
-                j.state = o.optString("state", STATE_COMPLETED);
-                j.progress = o.optInt("progress", 100);
-                j.statusDetail = o.optString("statusDetail", "");
-                j.asrUsed = o.optString("asrUsed", "");
-                j.translatorUsed = o.optString("translatorUsed", "");
-                j.updatedAt = o.optLong("updatedAt", System.currentTimeMillis());
-                JSONArray cArr = o.optJSONArray("cues");
-                if (cArr != null) {
-                    for (int k = 0; k < cArr.length(); k++) {
-                        JSONObject co = cArr.getJSONObject(k);
-                        j.cues.add(new SubtitleCue(co.optInt("i", k + 1), co.optLong("s", 0), co.optLong("e", 0), co.optString("o", ""), co.optString("t", "")));
-                    }
-                }
-                jobs.add(j);
-            }
-        } catch (Exception ignored) {}
-    }
-
 }

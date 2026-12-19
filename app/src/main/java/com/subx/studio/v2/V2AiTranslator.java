@@ -64,7 +64,6 @@ public class V2AiTranslator {
             ranges.add(new int[]{ start, Math.min(total, start + batchSize) });
         }
 
-        // ยิงแปลขนาน 2 ก้อนพร้อมกัน (ลดเวลาแปลลงเกือบครึ่งและไม่ชน Rate Limit ง่าย)
         ExecutorService pool = Executors.newFixedThreadPool(2);
         List<Future<?>> futures = new ArrayList<>();
         AtomicReference<Exception> firstError = new AtomicReference<>(null);
@@ -95,7 +94,6 @@ public class V2AiTranslator {
                         if (reply == null) {
                             throw (err1 != null ? err1 : new IllegalStateException("กรุณาใส่ API Key ในหน้าตั้งค่าก่อนแปลภาษา"));
                         }
-
                         Map<Integer, String> parsed = parseNumberedLines(reply);
                         for (int i = start; i < end; i++) {
                             String tr = parsed.get(i + 1);

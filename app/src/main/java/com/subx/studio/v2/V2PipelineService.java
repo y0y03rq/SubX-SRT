@@ -66,18 +66,12 @@ public class V2PipelineService extends Service {
             PowerManager.WakeLock wl = pm != null ? pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subx:v2") : null;
             if (wl != null) wl.acquire(60 * 60 * 1000L);
             try {
-                // จัดลำดับคิว: .srt แปลอย่างเดียวทำก่อน แล้วตามด้วยไฟล์วิดีโอ/เสียง
                 List<V2Store.JobItem> pending = new ArrayList<>();
-                for (V2Store.JobItem j : store.jobs) {
-                    if (V2Store.STATE_QUEUED.equals(j.state) && j.isSrtOnly) pending.add(j);
-                }
-                for (V2Store.JobItem j : store.jobs) {
-                    if (V2Store.STATE_QUEUED.equals(j.state) && !j.isSrtOnly) pending.add(j);
-                }
+                for (V2Store.JobItem j : store.jobs) if (V2Store.STATE_QUEUED.equals(j.state) && j.isSrtOnly) pending.add(j);
+                for (V2Store.JobItem j : store.jobs) if (V2Store.STATE_QUEUED.equals(j.state) && !j.isSrtOnly) pending.add(j);
 
                 for (int i = 0; i < pending.size() && !cancelled.get(); i++) {
-                    V2Store.JobItem job = pending.get(i);
-                    processSingleJob(store, job, i + 1, pending.size());
+                    processSingleJob(store, pending.get(i), i + 1, pending.size());
                 }
             } finally {
                 store.isServiceRunning = false;
@@ -108,14 +102,16 @@ public class V2PipelineService extends Service {
                 String groqKey = store.getEffectiveGroqKey();
                 if (store.useCloudAsr && !groqKey.isEmpty()) {
                     try {
-                        updateJob(job, V2Store.STATE_TRANSCRIBING, 25, "⚡ Groq Cloud ASR กำลังถอดเสียง...");
-                        cues = GroqCloudAsrClient.transcribe(this, uri, groqKey, store.sourceLanguage);
+                        cues = GroqCloudAsrClient.transcribe(this, uri, groqKey, store.sourceLanguage, cancelled,
+                            (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING,
+                                15 + (int) ((ch * 35.0) / Math.max(1, totCh)),
+                                "⚡ Groq Cloud ASR ท่อน " + ch + "/" + totCh + "..."));
                         job.asrUsed = "Groq Cloud ASR";
                     } catch (Exception cloudErr) {
-                        updateJob(job, V2Store.STATE_TRANSCRIBING, 30, "สลับเป็น SenseVoice Offline อัตโนมัติ...");
+                        updateJob(job, V2Store.STATE_TRANSCRIBING, 25, "สลับเป็น SenseVoice Offline อัตโนมัติ...");
                     }
                 }
-                if (cues == null) {
+                if (cues == null && !cancelled.get()) {
                     cues = runSenseVoiceOffline(uri, job);
                     job.asrUsed = "SenseVoice Offline";
                 }
@@ -126,19 +122,20 @@ public class V2PipelineService extends Service {
                 updateJob(job, V2Store.STATE_CANCELLED, 0, "ยกเลิกโดยผู้ใช้");
                 return;
             }
+
             int rawCount = (job.cues != null) ? job.cues.size() : 0;
             job.cues = AsrPostFilter.clean(job.cues, store.sourceLanguage);
             if (rawCount > job.cues.size()) {
                 updateJob(job, V2Store.STATE_TRANSCRIBING, 58,
-                    "กรองซับหลอนออก " + (rawCount - job.cues.size()) + " บรรทัด (เหลือ " + job.cues.size() + " คิวคุณภาพ)");
+                    "กรองซับหลอนออก " + (rawCount - job.cues.size()) + " บรรทัด (เหลือ " + job.cues.size() + " คิว)");
             }
             if (job.cues == null || job.cues.isEmpty()) {
-                updateJob(job, V2Store.STATE_FAILED, 0, "ไม่พบข้อความเสียงในไฟล์นี้");
+                updateJob(job, V2Store.STATE_FAILED, 0, "ไม่พบข้อความเสียงพูดในไฟล์นี้");
                 return;
             }
 
             if (store.autoTranslate || job.isSrtOnly) {
-                updateJob(job, V2Store.STATE_TRANSLATING, 60, "กำลังแปลเป็นภาษาไทย...");
+                updateJob(job, V2Store.STATE_TRANSLATING, 60, "กำลังแปลเป็นภาษาไทย (2x Parallel)...");
                 updateNotif("แปลภาษาไทย: " + job.displayName, 70);
                 String provider = V2AiTranslator.translateAll(store, job.cues, store.sceneContext, cancelled,
                     (done, tot, pname) -> {
@@ -153,7 +150,6 @@ public class V2PipelineService extends Service {
                 return;
             }
 
-            // บันทึกอัตโนมัติลง Downloads/SubX_SRT/ ด้วย Prefix ที่ตั้งไว้
             String base = job.displayName.replaceAll("\\.[^.]+$", "").replaceAll("[\\\\/:*?\"<>|]", "_");
             String outName = store.defaultPrefix + base + ".srt";
             String srt = V2Store.buildSubtitleText(job.cues, store.defaultExportType, "srt");
@@ -176,8 +172,7 @@ public class V2PipelineService extends Service {
         StreamingAudioDecoder.decodeTo16kMonoStream(this, uri, (pcm, len, progress) -> {
             if (cancelled.get()) return;
             segmenter.feed(pcm, len, (segAudio, startMs, endMs) -> {
-                if (cancelled.get()) return;
-                if (AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
+                if (cancelled.get() || AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
                 String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
                 if (text != null && !text.trim().isEmpty()) {
                     result.add(new SubtitleCue(result.size() + 1, startMs, endMs, text.trim(), ""));
@@ -187,9 +182,8 @@ public class V2PipelineService extends Service {
             updateJob(job, V2Store.STATE_TRANSCRIBING, pct, "SenseVoice Offline " + (int) progress + "% (" + result.size() + " คิว)");
         });
         segmenter.flush((segAudio, startMs, endMs) -> {
-            if (cancelled.get()) return;
-            if (AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
-                String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
+            if (cancelled.get() || AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
+            String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
             if (text != null && !text.trim().isEmpty()) {
                 result.add(new SubtitleCue(result.size() + 1, startMs, endMs, text.trim(), ""));
             }
@@ -225,7 +219,7 @@ public class V2PipelineService extends Service {
 
     private Notification buildNotif(String msg, int pct) {
         return new NotificationCompat.Builder(this, CH_ID)
-            .setContentTitle("SubX Studio Pro v2")
+            .setContentTitle("SubX Studio Pro v2.1")
             .setContentText(msg)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setProgress(100, pct, pct == 0)

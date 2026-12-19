@@ -25,40 +25,54 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * ถอดเสียงความเร็วสูงด้วย Groq Whisper Turbo:
- * ใช้ MediaExtractor + MediaMuxer ดึงเฉพาะแทร็กเสียง (.m4a) ใน < 1 วินาที ไม่ต้องแปลง MP3
+ * ถอดเสียงความเร็วสูงด้วย Groq Whisper Turbo พร้อมระบบหั่นเสียงอัตโนมัติ (ท่อนละ 15 นาที / < 20MB)
+ * รองรับวิดีโอยาว 1-2 ชั่วโมงโดยไม่ติดข้อจำกัดขนาดไฟล์ 25MB และต่อ Timestamp ให้อัตโนมัติ
  */
 public class GroqCloudAsrClient {
 
-    public static List<SubtitleCue> transcribe(Context ctx, Uri mediaUri, String apiKeysCsv, String lang) throws Exception {
+    public interface ChunkCallback {
+        void onChunkProgress(int chunkIdx, int totalChunks);
+    }
+
+    private static class AudioChunk {
+        File file;
+        long offsetMs;
+        AudioChunk(File f, long off) { this.file = f; this.offsetMs = off; }
+    }
+
+    public static List<SubtitleCue> transcribe(
+            Context ctx,
+            Uri mediaUri,
+            String apiKeysCsv,
+            String lang,
+            AtomicBoolean cancelled,
+            ChunkCallback cb
+    ) throws Exception {
         String[] keys = apiKeysCsv.split(",");
-        File audioFile = extractAudioFast(ctx, mediaUri);
+        List<AudioChunk> chunks = extractAudioChunks(ctx, mediaUri, 15 * 60 * 1_000_000L); // ท่อนละ 15 นาที
+        List<SubtitleCue> allCues = new ArrayList<>();
         try {
-            if (audioFile.length() > 24L * 1024L * 1024L) {
-                throw new IllegalStateException("ไฟล์เสียงใหญ่กว่า 24MB (สลับไปใช้ SenseVoice Offline อัตโนมัติ)");
+            for (int i = 0; i < chunks.size() && !cancelled.get(); i++) {
+                if (cb != null) cb.onChunkProgress(i + 1, chunks.size());
+                AudioChunk ch = chunks.get(i);
+                List<SubtitleCue> part = callWithKeyRotation(ch.file, keys, lang, ch.offsetMs);
+                allCues.addAll(part);
             }
-            Exception lastErr = null;
-            for (String rawKey : keys) {
-                String key = rawKey.trim();
-                if (key.isEmpty()) continue;
-                try {
-                    return callGroqWhisper(audioFile, key, lang);
-                } catch (Exception e) {
-                    lastErr = e;
-                }
-            }
-            throw (lastErr != null ? lastErr : new IllegalStateException("ไม่มี Groq API Key ที่ใช้งานได้"));
+            for (int i = 0; i < allCues.size(); i++) allCues.get(i).index = i + 1;
+            return allCues;
         } finally {
-            if (audioFile.exists()) audioFile.delete();
+            for (AudioChunk ch : chunks) {
+                if (ch.file != null && ch.file.exists()) ch.file.delete();
+            }
         }
     }
 
-    private static File extractAudioFast(Context ctx, Uri uri) throws Exception {
-        File out = new File(ctx.getCacheDir(), "subx_audio_" + System.currentTimeMillis() + ".m4a");
+    private static List<AudioChunk> extractAudioChunks(Context ctx, Uri uri, long maxChunkUs) throws Exception {
+        List<AudioChunk> chunks = new ArrayList<>();
         MediaExtractor ex = new MediaExtractor();
-        MediaMuxer mux = null;
         try {
             ex.setDataSource(ctx, uri, null);
             int aTrack = -1;
@@ -69,41 +83,91 @@ public class GroqCloudAsrClient {
             }
             if (aTrack < 0) throw new IllegalStateException("ไม่พบแทร็กเสียงในไฟล์");
 
-            // ถ้าเป็นไฟล์เสียง MP3/OGG/WAV อยู่แล้ว คัดลอกตรงได้เลย
+            // ถ้าเป็นไฟล์ MP3/WAV ขนาดเล็กกว่า 22MB ส่งตรงได้เลยไม่ต้องหั่น
             if (mime.contains("mpeg") || mime.contains("mp3") || mime.contains("wav")) {
-                File rawOut = new File(ctx.getCacheDir(), "subx_audio_" + System.currentTimeMillis() + ".mp3");
+                File rawOut = new File(ctx.getCacheDir(), "subx_raw_" + System.currentTimeMillis() + ".mp3");
                 try (InputStream is = ctx.getContentResolver().openInputStream(uri);
                      FileOutputStream fos = new FileOutputStream(rawOut)) {
                     byte[] buf = new byte[65536]; int n;
                     while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
                 }
-                return rawOut;
+                if (rawOut.length() <= 23L * 1024L * 1024L) {
+                    chunks.add(new AudioChunk(rawOut, 0L));
+                    return chunks;
+                }
+                rawOut.delete();
+                throw new IllegalStateException("ไฟล์ MP3 ใหญ่กว่า 23MB (สลับไปใช้ SenseVoice Offline อัตโนมัติ)");
             }
 
             ex.selectTrack(aTrack);
             MediaFormat fmt = ex.getTrackFormat(aTrack);
-            mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            int muxTrack = mux.addTrack(fmt);
-            mux.start();
             ByteBuffer buf = ByteBuffer.allocate(256 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            while (true) {
-                int sz = ex.readSampleData(buf, 0);
-                if (sz < 0) break;
-                info.offset = 0; info.size = sz;
-                info.presentationTimeUs = ex.getSampleTime();
-                info.flags = ex.getSampleFlags();
-                mux.writeSampleData(muxTrack, buf, info);
-                ex.advance();
+
+            MediaMuxer mux = null;
+            int muxTrack = -1;
+            long chunkStartUs = -1;
+            long chunkBytes = 0;
+            final long maxChunkBytes = 20L * 1024L * 1024L;
+            File currentFile = null;
+
+            try {
+                while (true) {
+                    int sz = ex.readSampleData(buf, 0);
+                    if (sz < 0) break;
+                    long sampleUs = ex.getSampleTime();
+
+                    boolean needNewChunk = (mux == null)
+                        || (sampleUs - chunkStartUs >= maxChunkUs)
+                        || (chunkBytes + sz >= maxChunkBytes);
+
+                    if (needNewChunk) {
+                        if (mux != null) {
+                            mux.stop(); mux.release(); mux = null;
+                            chunks.add(new AudioChunk(currentFile, chunkStartUs / 1000L));
+                        }
+                        chunkStartUs = Math.max(0L, sampleUs);
+                        chunkBytes = 0;
+                        currentFile = new File(ctx.getCacheDir(), "subx_ch_" + chunks.size() + "_" + System.currentTimeMillis() + ".m4a");
+                        mux = new MediaMuxer(currentFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                        muxTrack = mux.addTrack(fmt);
+                        mux.start();
+                    }
+
+                    info.offset = 0;
+                    info.size = sz;
+                    info.presentationTimeUs = Math.max(0L, sampleUs - chunkStartUs);
+                    info.flags = ex.getSampleFlags();
+                    mux.writeSampleData(muxTrack, buf, info);
+                    chunkBytes += sz;
+                    ex.advance();
+                }
+                if (mux != null) {
+                    mux.stop(); mux.release(); mux = null;
+                    chunks.add(new AudioChunk(currentFile, chunkStartUs / 1000L));
+                }
+            } finally {
+                try { if (mux != null) { mux.stop(); mux.release(); } } catch (Exception ignored) {}
             }
-            return out;
+            return chunks;
         } finally {
-            try { if (mux != null) { mux.stop(); mux.release(); } } catch (Exception ignored) {}
             try { ex.release(); } catch (Exception ignored) {}
         }
     }
 
-    private static List<SubtitleCue> callGroqWhisper(File audioFile, String apiKey, String lang) throws Exception {
+    private static List<SubtitleCue> callWithKeyRotation(File audioFile, String[] keys, String lang, long offsetMs) throws Exception {
+        Exception lastErr = null;
+        for (String rawKey : keys) {
+            String key = rawKey.trim();
+            if (key.isEmpty()) continue;
+            try {
+                return callGroqWhisper(audioFile, key, lang, offsetMs);
+            } catch (Exception e) { lastErr = e; }
+        }
+        throw (lastErr != null ? lastErr : new IllegalStateException("ไม่มี Groq API Key ที่ใช้งานได้"));
+    }
+
+    private static List<SubtitleCue> callGroqWhisper(File audioFile, String apiKey, String lang, long offsetMs) throws Exception {
         String boundary = "----SubXBoundary" + System.currentTimeMillis();
         HttpURLConnection conn = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection();
         conn.setRequestMethod("POST");
@@ -132,9 +196,7 @@ public class GroqCloudAsrClient {
 
         int code = conn.getResponseCode();
         String body = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
-        if (code < 200 || code >= 300) {
-            throw new IllegalStateException("Groq ASR HTTP " + code + ": " + body);
-        }
+        if (code < 200 || code >= 300) throw new IllegalStateException("Groq ASR HTTP " + code + ": " + body);
 
         JSONObject obj = new JSONObject(body);
         JSONArray segs = obj.optJSONArray("segments");
@@ -143,8 +205,8 @@ public class GroqCloudAsrClient {
             int idx = 1;
             for (int i = 0; i < segs.length(); i++) {
                 JSONObject s = segs.getJSONObject(i);
-                long st = (long) (s.optDouble("start", 0) * 1000.0);
-                long en = (long) (s.optDouble("end", st / 1000.0 + 2.0) * 1000.0);
+                long st = offsetMs + (long) (s.optDouble("start", 0) * 1000.0);
+                long en = offsetMs + (long) (s.optDouble("end", (st - offsetMs) / 1000.0 + 2.0) * 1000.0);
                 String txt = s.optString("text", "").trim();
                 if (!txt.isEmpty()) cues.add(new SubtitleCue(idx++, st, en, txt, ""));
             }

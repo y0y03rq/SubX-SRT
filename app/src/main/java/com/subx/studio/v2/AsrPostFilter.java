@@ -9,12 +9,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * ตัวกรองซับหลอนและช่วงเงียบสำหรับ SenseVoice / Whisper:
- * 1) RMS Silence Gate: ข้ามท่อนเสียงที่เงียบก่อนส่งเข้าโมเดล
- * 2) Hallucination Filter: ตัดจุด (., 。) และคำอังกฤษหลอน (The., I., Yeah., Okay.)
- * 3) Boundary Merger: รวมคิวที่ถูกหั่นขาดตรงรอยต่อ 10 วินาที
- */
 public class AsrPostFilter {
 
     private static final Pattern PUNCT_ONLY = Pattern.compile("^[\\s\\.。,、\\?？!！…\\-~—_]+$");
@@ -27,20 +21,13 @@ public class AsrPostFilter {
         "a", "a.", "um", "um.", "uh", "uh.", "hmm", "hmm.", "thank you.", "thanks."
     ));
 
-    /**
-     * ตรวจความดังเสียง (RMS) — คืนค่า true หากท่อนเสียงเงียบเกินไปหรือสั้นเกินไป (ควรข้าม)
-     */
     public static boolean isSilentChunk(float[] pcm, int sampleRate) {
-        if (pcm == null || pcm.length < (sampleRate / 4)) return true; // สั้นกว่า 250ms ข้ามเลย
+        if (pcm == null || pcm.length < (sampleRate / 4)) return true;
         double sumSq = 0.0;
         for (float v : pcm) sumSq += (double) v * v;
-        double rms = Math.sqrt(sumSq / pcm.length);
-        return rms < 0.008; // ต่ำกว่าเกณฑ์เสียงพูด (เสียงซ่า/พื้นหลังเงียบ)
+        return Math.sqrt(sumSq / pcm.length) < 0.008;
     }
 
-    /**
-     * กรองขยะหลังถอดเสียง + รวมคิวที่โดนหั่นตรงรอยต่อ + รันเลขคิวใหม่ 1..N
-     */
     public static List<SubtitleCue> clean(List<SubtitleCue> raw, String sourceLang) {
         List<SubtitleCue> filtered = new ArrayList<>();
         if (raw == null || raw.isEmpty()) return filtered;
@@ -56,21 +43,11 @@ public class AsrPostFilter {
             if (c == null || c.originalText == null) continue;
             String t = c.originalText.trim();
             if (t.isEmpty()) continue;
-
-            // 1. ตัดบรรทัดที่มีแต่เครื่องหมายวรรคตอน (. / 。 / ?)
             if (PUNCT_ONLY.matcher(t).matches()) continue;
-
-            // 2. ตัดคำอังกฤษหลอนที่เกิดตอนเงียบ (The., I., Yeah., Okay.)
-            String low = t.toLowerCase();
-            if (HALLUCINATIONS.contains(low)) continue;
-
-            // 3. หากเลือกภาษาต้นฉบับเป็น ญี่ปุ่น/จีน/เกาหลี ให้ตัดขยะตัวอักษรละตินสั้นๆ ทิ้งทั้งหมด
+            if (HALLUCINATIONS.contains(t.toLowerCase())) continue;
             if (nonLatinTarget && LATIN_SHORT.matcher(t).matches()) continue;
-
-            // 4. กันคิวซ้ำติดกันภายใน 1.5 วินาที
             if (t.equals(prevText) && prevEnd >= 0 && (c.startMs - prevEnd) < 1500) continue;
 
-            // 5. รวมประโยคที่ถูกหั่นขาดตรงรอยต่อ (ช่องว่าง < 180ms และยังไม่จบประโยค)
             if (!filtered.isEmpty()) {
                 SubtitleCue last = filtered.get(filtered.size() - 1);
                 long gap = c.startMs - last.endMs;
@@ -93,10 +70,7 @@ public class AsrPostFilter {
             prevEnd = c.endMs;
         }
 
-        // รันเลขคิวใหม่ให้ต่อเนื่อง 1..N
-        for (int i = 0; i < filtered.size(); i++) {
-            filtered.get(i).index = i + 1;
-        }
+        for (int i = 0; i < filtered.size(); i++) filtered.get(i).index = i + 1;
         return filtered;
     }
 }
