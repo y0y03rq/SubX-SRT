@@ -257,10 +257,8 @@ public class V2PipelineService extends Service {
                                 long endMs = ((totalOutSamples + chunkFill) * 1000L) / targetRate;
                                 totalOutSamples += chunkFill;
                                 if (!AsrPostFilter.isSilentChunk(chunkBuf, targetRate, rmsGate)) {
-                                    String txt = SenseVoiceBridge.transcribeChunk(this, chunkBuf);
-                                    if (txt != null && !txt.trim().isEmpty()) {
-                                        result.add(new SubtitleCue(result.size() + 1, startMs, endMs, txt.trim(), ""));
-                                    }
+                                    SubtitleCue oneCue = SenseVoiceBridge.transcribeChunk(this, chunkBuf, startMs, targetRate, 4, V2Store.get(this).sourceLanguage, null);
+                                    if (oneCue != null) result.add(oneCue);
                                 }
                                 chunkFill = 0;
                             }
@@ -286,10 +284,8 @@ public class V2PipelineService extends Service {
                 long startMs = (totalOutSamples * 1000L) / targetRate;
                 long endMs = ((totalOutSamples + chunkFill) * 1000L) / targetRate;
                 if (!AsrPostFilter.isSilentChunk(tail, targetRate, rmsGate)) {
-                    String txt = SenseVoiceBridge.transcribeChunk(this, tail);
-                    if (txt != null && !txt.trim().isEmpty()) {
-                        result.add(new SubtitleCue(result.size() + 1, startMs, endMs, txt.trim(), ""));
-                    }
+                    SubtitleCue oneCue = SenseVoiceBridge.transcribeChunk(this, tail, startMs, targetRate, 4, V2Store.get(this).sourceLanguage, null);
+                    if (oneCue != null) result.add(oneCue);
                 }
             }
             return result;

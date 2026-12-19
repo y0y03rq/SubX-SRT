@@ -105,6 +105,7 @@ public class V2Store {
     public String defaultExportType = "thai";
     public String defaultPrefix = "th_";
     public boolean isServiceRunning = false;
+    public float rmsSilenceThreshold = 0.008f;
 
     public static final String DEFAULT_PROMPT =
         "คุณคือนักแปลซับไตเติลมืออาชีพ แปลบทสนทนาให้เป็นภาษาไทยที่ลื่นไหล เป็นธรรมชาติ ตรงบริบทและน้ำเสียงของตัวละคร\n" +

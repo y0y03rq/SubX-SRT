@@ -49,9 +49,9 @@ public class V2AiTranslator {
             AtomicBoolean cancelled,
             ProgressListener listener
     ) throws Exception {
-        V2Store.AiProfile primary = store.findProfile(store.primaryProfileId);
-        V2Store.AiProfile fallback = store.findProfile(store.fallbackProfileId);
-        if (fallback != null && primary != null && fallback.id.equals(primary.id)) fallback = null;
+        final V2Store.AiProfile primary = store.findProfile(store.primaryProfileId);
+        V2Store.AiProfile rawFallback = store.findProfile(store.fallbackProfileId);
+        final V2Store.AiProfile fallback = (rawFallback != null && primary != null && rawFallback.id.equals(primary.id)) ? null : rawFallback;
 
         String sysPrompt = buildSystemPrompt(store, sceneContext);
         int batchSize = 20;

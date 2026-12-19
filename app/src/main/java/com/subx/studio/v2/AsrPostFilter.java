@@ -22,10 +22,14 @@ public class AsrPostFilter {
     ));
 
     public static boolean isSilentChunk(float[] pcm, int sampleRate) {
+        return isSilentChunk(pcm, sampleRate, 0.008f);
+    }
+
+    public static boolean isSilentChunk(float[] pcm, int sampleRate, float threshold) {
         if (pcm == null || pcm.length < (sampleRate / 4)) return true;
         double sumSq = 0.0;
         for (float v : pcm) sumSq += (double) v * v;
-        return Math.sqrt(sumSq / pcm.length) < 0.008;
+        return Math.sqrt(sumSq / pcm.length) < threshold;
     }
 
     public static List<SubtitleCue> clean(List<SubtitleCue> raw, String sourceLang) {

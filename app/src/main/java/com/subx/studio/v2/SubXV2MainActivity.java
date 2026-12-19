@@ -224,8 +224,9 @@ public class SubXV2MainActivity extends AppCompatActivity {
         cfgCard.addView(etScene, marginTop(4));
         contentHost.addView(cfgCard, marginTop(12));
 
-        int queuedCount = 0;
-        for (V2Store.JobItem j : store.jobs) if (V2Store.STATE_QUEUED.equals(j.state)) queuedCount++;
+        int qCount = 0;
+        for (V2Store.JobItem j : store.jobs) if (V2Store.STATE_QUEUED.equals(j.state)) qCount++;
+        final int queuedCount = qCount;
 
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
