@@ -233,7 +233,7 @@ public class V2Store {
                 if (j.cues != null) {
                     for (SubtitleCue c : j.cues) {
                         JSONObject co = new JSONObject();
-                        co.put("i", c.index); co.put("s", c.startMs); co.put("e", c.endMs);
+                        co.put("i", cArr.length() + 1); co.put("s", c.startMs); co.put("e", c.endMs);
                         co.put("o", c.originalText == null ? "" : c.originalText);
                         co.put("t", c.translatedText == null ? "" : c.translatedText);
                         cArr.put(co);

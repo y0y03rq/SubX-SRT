@@ -6,7 +6,12 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.net.Uri;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -17,8 +22,6 @@ import androidx.core.app.NotificationCompat;
 
 import com.subx.studio.model.SubtitleCue;
 import com.subx.studio.transcribe.SenseVoiceBridge;
-import com.subx.studio.transcribe.SmartSpeechSegmenter;
-import com.subx.studio.transcribe.StreamingAudioDecoder;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -168,27 +171,132 @@ public class V2PipelineService extends Service {
             throw new IllegalStateException("ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice (ไปที่แท็บตั้งค่า)");
         }
         List<SubtitleCue> result = new ArrayList<>();
-        SmartSpeechSegmenter segmenter = new SmartSpeechSegmenter(16000);
-        StreamingAudioDecoder.decodeTo16kMonoStream(this, uri, (pcm, len, progress) -> {
-            if (cancelled.get()) return;
-            segmenter.feed(pcm, len, (segAudio, startMs, endMs) -> {
-                if (cancelled.get() || AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
-                String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
-                if (text != null && !text.trim().isEmpty()) {
-                    result.add(new SubtitleCue(result.size() + 1, startMs, endMs, text.trim(), ""));
-                }
-            });
-            int pct = 15 + (int) (progress * 0.40f);
-            updateJob(job, V2Store.STATE_TRANSCRIBING, pct, "SenseVoice Offline " + (int) progress + "% (" + result.size() + " คิว)");
-        });
-        segmenter.flush((segAudio, startMs, endMs) -> {
-            if (cancelled.get() || AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
-            String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
-            if (text != null && !text.trim().isEmpty()) {
-                result.add(new SubtitleCue(result.size() + 1, startMs, endMs, text.trim(), ""));
+        MediaExtractor extractor = new MediaExtractor();
+        MediaCodec codec = null;
+        try {
+            extractor.setDataSource(this, uri, null);
+            int trackIdx = -1;
+            MediaFormat format = null;
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat f = extractor.getTrackFormat(i);
+                String mime = f.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) { trackIdx = i; format = f; break; }
             }
-        });
-        return result;
+            if (trackIdx < 0 || format == null) throw new IllegalStateException("ไม่พบแทร็กเสียงในไฟล์");
+
+            extractor.selectTrack(trackIdx);
+            String mime = format.getString(MediaFormat.KEY_MIME);
+            int srcRate = format.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? format.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
+            int channels = format.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
+            long durationUs = format.containsKey(MediaFormat.KEY_DURATION) ? format.getLong(MediaFormat.KEY_DURATION) : 0L;
+
+            codec = MediaCodec.createDecoderByType(mime);
+            codec.configure(format, null, null, 0);
+            codec.start();
+
+            final int targetRate = 16000;
+            final int chunkSamples = targetRate * 10; // ท่อนละ 10 วินาที
+            float[] chunkBuf = new float[chunkSamples];
+            int chunkFill = 0;
+            long totalOutSamples = 0L;
+            double resamplePos = 0.0;
+            double step = (double) srcRate / (double) targetRate;
+            float rmsGate = V2Store.get(this).rmsSilenceThreshold;
+
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean inputDone = false, outputDone = false;
+
+            while (!outputDone && !cancelled.get()) {
+                if (!inputDone) {
+                    int inIdx = codec.dequeueInputBuffer(10_000);
+                    if (inIdx >= 0) {
+                        ByteBuffer inBuf = codec.getInputBuffer(inIdx);
+                        int sz = extractor.readSampleData(inBuf, 0);
+                        if (sz < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inputDone = true;
+                        } else {
+                            long pts = extractor.getSampleTime();
+                            codec.queueInputBuffer(inIdx, 0, sz, pts, 0);
+                            extractor.advance();
+                            if (durationUs > 0) {
+                                int pct = 15 + (int) ((pts * 40L) / durationUs);
+                                updateJob(job, V2Store.STATE_TRANSCRIBING, Math.min(55, pct),
+                                    "SenseVoice Offline " + Math.min(99, (int) ((pts * 100L) / durationUs)) + "% (" + result.size() + " คิว)");
+                            }
+                        }
+                    }
+                }
+
+                int outIdx = codec.dequeueOutputBuffer(info, 10_000);
+                if (outIdx >= 0) {
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
+                    ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
+                    if (outBuf != null && info.size > 0) {
+                        outBuf.position(info.offset);
+                        outBuf.limit(info.offset + info.size);
+                        byte[] raw = new byte[info.size];
+                        outBuf.get(raw);
+                        short[] pcm16 = new short[raw.length / 2];
+                        ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm16);
+
+                        int frames = pcm16.length / Math.max(1, channels);
+                        float[] mono = new float[frames];
+                        for (int f = 0; f < frames; f++) {
+                            float sum = 0f;
+                            for (int ch = 0; ch < channels; ch++) sum += pcm16[f * channels + ch] / 32768f;
+                            mono[f] = sum / channels;
+                        }
+
+                        while (resamplePos < frames) {
+                            int idx = (int) resamplePos;
+                            chunkBuf[chunkFill++] = mono[idx];
+                            resamplePos += step;
+                            if (chunkFill >= chunkSamples) {
+                                long startMs = (totalOutSamples * 1000L) / targetRate;
+                                long endMs = ((totalOutSamples + chunkFill) * 1000L) / targetRate;
+                                totalOutSamples += chunkFill;
+                                if (!AsrPostFilter.isSilentChunk(chunkBuf, targetRate, rmsGate)) {
+                                    String txt = SenseVoiceBridge.transcribeChunk(this, chunkBuf);
+                                    if (txt != null && !txt.trim().isEmpty()) {
+                                        result.add(new SubtitleCue(result.size() + 1, startMs, endMs, txt.trim(), ""));
+                                    }
+                                }
+                                chunkFill = 0;
+                            }
+                        }
+                        resamplePos -= frames;
+                    }
+                    codec.releaseOutputBuffer(outIdx, false);
+                } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat nf = codec.getOutputFormat();
+                    if (nf.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        srcRate = nf.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                        step = (double) srcRate / (double) targetRate;
+                    }
+                    if (nf.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        channels = nf.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                    }
+                }
+            }
+
+            if (chunkFill > targetRate / 4 && !cancelled.get()) {
+                float[] tail = new float[chunkFill];
+                System.arraycopy(chunkBuf, 0, tail, 0, chunkFill);
+                long startMs = (totalOutSamples * 1000L) / targetRate;
+                long endMs = ((totalOutSamples + chunkFill) * 1000L) / targetRate;
+                if (!AsrPostFilter.isSilentChunk(tail, targetRate, rmsGate)) {
+                    String txt = SenseVoiceBridge.transcribeChunk(this, tail);
+                    if (txt != null && !txt.trim().isEmpty()) {
+                        result.add(new SubtitleCue(result.size() + 1, startMs, endMs, txt.trim(), ""));
+                    }
+                }
+            }
+            return result;
+        } finally {
+            try { if (codec != null) { codec.stop(); codec.release(); } } catch (Exception ignored) {}
+            try { extractor.release(); } catch (Exception ignored) {}
+        }
     }
 
     private void updateJob(V2Store.JobItem job, String st, int pct, String detail) {

@@ -446,7 +446,22 @@ public class SubXV2MainActivity extends AppCompatActivity {
             Toast.makeText(this, "เริ่มดาวน์โหลดโมเดล SenseVoice เบื้องหลัง...", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 try {
-                    SenseVoiceBridge.ensureModelDownloaded(this, (pct, msg) -> {});
+                    // เรียกเมธอดดาวน์โหลดโมเดลที่มีอยู่ใน SenseVoiceBridge หรือพาไปเปิดหน้า Studio เดิม
+                    boolean ok = false;
+                    for (java.lang.reflect.Method m : SenseVoiceBridge.class.getDeclaredMethods()) {
+                        if (m.getName().toLowerCase().contains("download") && m.getParameterTypes().length == 1
+                            && android.content.Context.class.isAssignableFrom(m.getParameterTypes()[0])) {
+                            m.invoke(null, this);
+                            ok = true;
+                            break;
+                        }
+                    }
+                    if (!ok && !SenseVoiceBridge.isModelReady(this)) {
+                        runOnUiThread(() -> {
+                            Toast.makeText(this, "กรุณากดดาวน์โหลดโมเดลจากหน้า Studio เดิม (การ์ดที่ 5 ด้านล่าง)", Toast.LENGTH_LONG).show();
+                        });
+                        return;
+                    }
                     runOnUiThread(() -> { Toast.makeText(this, "✅ ดาวน์โหลด SenseVoice สำเร็จ!", Toast.LENGTH_LONG).show(); renderCurrentTab(); });
                 } catch (Exception e) {
                     runOnUiThread(() -> Toast.makeText(this, "ดาวน์โหลดไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show());

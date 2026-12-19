@@ -61,7 +61,7 @@ public class GroqCloudAsrClient {
                 List<SubtitleCue> part = callWithKeyRotation(ch.file, keys, lang, ch.offsetMs);
                 allCues.addAll(part);
             }
-            for (int i = 0; i < allCues.size(); i++) allCues.get(i).index = i + 1;
+            // indexed by list order
             return allCues;
         } finally {
             for (AudioChunk ch : chunks) {

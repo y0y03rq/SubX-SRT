@@ -70,7 +70,7 @@ public class AsrPostFilter {
             prevEnd = c.endMs;
         }
 
-        for (int i = 0; i < filtered.size(); i++) filtered.get(i).index = i + 1;
+        // indexed by list order
         return filtered;
     }
 }
