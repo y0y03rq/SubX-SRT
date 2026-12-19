@@ -126,6 +126,12 @@ public class V2PipelineService extends Service {
                 updateJob(job, V2Store.STATE_CANCELLED, 0, "ยกเลิกโดยผู้ใช้");
                 return;
             }
+            int rawCount = (job.cues != null) ? job.cues.size() : 0;
+            job.cues = AsrPostFilter.clean(job.cues, store.sourceLanguage);
+            if (rawCount > job.cues.size()) {
+                updateJob(job, V2Store.STATE_TRANSCRIBING, 58,
+                    "กรองซับหลอนออก " + (rawCount - job.cues.size()) + " บรรทัด (เหลือ " + job.cues.size() + " คิวคุณภาพ)");
+            }
             if (job.cues == null || job.cues.isEmpty()) {
                 updateJob(job, V2Store.STATE_FAILED, 0, "ไม่พบข้อความเสียงในไฟล์นี้");
                 return;
@@ -171,6 +177,7 @@ public class V2PipelineService extends Service {
             if (cancelled.get()) return;
             segmenter.feed(pcm, len, (segAudio, startMs, endMs) -> {
                 if (cancelled.get()) return;
+                if (AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
                 String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
                 if (text != null && !text.trim().isEmpty()) {
                     result.add(new SubtitleCue(result.size() + 1, startMs, endMs, text.trim(), ""));
@@ -181,7 +188,8 @@ public class V2PipelineService extends Service {
         });
         segmenter.flush((segAudio, startMs, endMs) -> {
             if (cancelled.get()) return;
-            String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
+            if (AsrPostFilter.isSilentChunk(segAudio, 16000)) return;
+                String text = SenseVoiceBridge.transcribeChunk(this, segAudio);
             if (text != null && !text.trim().isEmpty()) {
                 result.add(new SubtitleCue(result.size() + 1, startMs, endMs, text.trim(), ""));
             }

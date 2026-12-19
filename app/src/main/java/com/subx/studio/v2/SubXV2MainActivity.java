@@ -120,7 +120,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
         topBar.addView(title, tlp);
 
-        TextView verBadge = makeBadge("v2.0.1", EMERALD, EMERALD_DARK_TEXT);
+        TextView verBadge = makeBadge("v2.0.2", EMERALD, EMERALD_DARK_TEXT);
         topBar.addView(verBadge);
         root.addView(topBar);
 
