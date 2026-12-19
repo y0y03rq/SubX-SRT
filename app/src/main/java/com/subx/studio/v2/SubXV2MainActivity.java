@@ -120,7 +120,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
         topBar.addView(title, tlp);
 
-        TextView verBadge = makeBadge("v2.0", EMERALD, EMERALD_DARK_TEXT);
+        TextView verBadge = makeBadge("v2.0.1", EMERALD, EMERALD_DARK_TEXT);
         topBar.addView(verBadge);
         root.addView(topBar);
 
@@ -227,6 +227,22 @@ public class SubXV2MainActivity extends AppCompatActivity {
         swAutoTr.setOnCheckedChangeListener((b, chk) -> { store.autoTranslate = chk; store.save(this); });
         cfgCard.addView(swAutoTr, marginTop(6));
 
+        
+        cfgCard.addView(makeText("ภาษาต้นฉบับ (Source Language):", 12, TEXT_SUB, false), marginTop(8));
+        Spinner spLang = new Spinner(this);
+        String[] langLabels = { "อัตโนมัติ (Auto)", "จีน (zh)", "อังกฤษ (en)", "ญี่ปุ่น (ja)", "เกาหลี (ko)" };
+        String[] langCodes = { "auto", "zh", "en", "ja", "ko" };
+        spLang.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, langLabels));
+        for (int li = 0; li < langCodes.length; li++) if (langCodes[li].equals(store.sourceLanguage)) spLang.setSelection(li);
+        spLang.setBackgroundResource(R.drawable.bg_v2_input);
+        spLang.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (view instanceof TextView) ((TextView) view).setTextColor(TEXT_MAIN);
+                if (!langCodes[pos].equals(store.sourceLanguage)) { store.sourceLanguage = langCodes[pos]; store.save(SubXV2MainActivity.this); }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        cfgCard.addView(spLang, marginTop(4));
         cfgCard.addView(makeText("บริบทฉากสำหรับงานนี้ (ไม่บังคับ):", 12, TEXT_SUB, false), marginTop(8));
         EditText etScene = makeInput("เช่น พระเอกชื่อหลินฟาน แนวกำลังภายใน ใช้สรรพนาม ข้า/เจ้า", store.sceneContext);
         etScene.addTextChangedListener(simpleWatcher(s -> store.sceneContext = s));
@@ -316,6 +332,11 @@ public class SubXV2MainActivity extends AppCompatActivity {
             pb.setMax(100); pb.setProgress(j.progress);
             card.addView(pb, marginTop(6));
         }
+        if (V2Store.STATE_FAILED.equals(j.state) || V2Store.STATE_CANCELLED.equals(j.state)) {
+            TextView bRetry = makeSecondaryBtn("🔄 ลองใหม่ (ส่งกลับเข้าคิว)");
+            bRetry.setOnClickListener(v -> { j.state = V2Store.STATE_QUEUED; j.progress = 0; j.statusDetail = "รอคิว"; store.notifyChanged(); });
+            card.addView(bRetry, marginTop(6));
+        }
         return card;
     }
 
@@ -365,7 +386,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         TextView bExp = makePrimaryBtn("📤 ส่งออก (เลือกภาษา/ชื่อ)");
         bExp.setOnClickListener(v -> showSmartExportDialog(j));
         TextView bDel = makeDangerBtn("🗑");
-        bDel.setOnClickListener(v -> { store.jobs.remove(j); store.notifyChanged(); });
+        bDel.setOnClickListener(v -> { store.jobs.remove(j); store.saveJobsHistory(this); store.notifyChanged(); });
 
         btns.addView(bPrev, new LinearLayout.LayoutParams(0, -2, 1.1f));
         btns.addView(bExp, rowLp(1.4f, 6));
@@ -562,6 +583,22 @@ public class SubXV2MainActivity extends AppCompatActivity {
         bkRow.addView(btnRestore, rowLp(1f, 8));
         c4.addView(bkRow, marginTop(10));
         contentHost.addView(c4, marginTop(12));
+
+        // Card 5: ปุ่มลัดเปิดโหมด Classic Studio (Video Preview & Hardsub MP4)
+        LinearLayout c5 = makeCard();
+        c5.addView(makeText("5. 🎬 โหมดขั้นสูง (Studio / ฝังซับ MP4)", 14, TEXT_MAIN, true));
+        c5.addView(makeText("ซ่อนไว้เพื่อความสะอาดตา — แตะปุ่มด้านล่างหากต้องการเปิดหน้า Studio เดิมเพื่อพรีวิววิดีโอหรือฝังซับ Hardsub", 12, TEXT_SUB, false), marginTop(2));
+        TextView btnClassic = makeSecondaryBtn("เปิดโหมด Studio เดิม (วิดีโอ & Hardsub)");
+        btnClassic.setOnClickListener(v -> {
+            try {
+                Class<?> cls = Class.forName("com.subx.studio.ui.SubXProMainActivity");
+                startActivity(new Intent(this, cls));
+            } catch (Exception e) {
+                Toast.makeText(this, "ไม่พบหน้า Studio เดิม: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
+        c5.addView(btnClassic, marginTop(8));
+        contentHost.addView(c5, marginTop(12));
     }
 
     private void showEditProfileDialog(V2Store.AiProfile p) {

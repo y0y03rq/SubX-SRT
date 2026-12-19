@@ -154,6 +154,7 @@ public class V2PipelineService extends Service {
             String savedPath = V2Store.saveTextToDownloads(this, "SubX_SRT", outName, "application/x-subrip", srt);
 
             updateJob(job, V2Store.STATE_COMPLETED, 100, "เสร็จแล้ว · " + job.cues.size() + " บรรทัด · " + savedPath);
+            store.saveJobsHistory(this);
             updateNotif("เสร็จแล้ว: " + outName, 100);
         } catch (Exception e) {
             updateJob(job, V2Store.STATE_FAILED, 0, "ผิดพลาด: " + e.getMessage());

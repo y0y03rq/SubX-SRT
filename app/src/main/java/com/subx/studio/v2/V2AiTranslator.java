@@ -17,7 +17,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -51,42 +56,68 @@ public class V2AiTranslator {
         String sysPrompt = buildSystemPrompt(store, sceneContext);
         int batchSize = 20;
         int total = cues.size();
-        String usedProvider = primary != null ? primary.name : "AI";
+        AtomicReference<String> usedProvider = new AtomicReference<>(primary != null ? primary.name : "AI");
+        AtomicInteger doneCount = new AtomicInteger(0);
 
-        for (int start = 0; start < total && !cancelled.get(); start += batchSize) {
-            int end = Math.min(total, start + batchSize);
-            StringBuilder userMsg = new StringBuilder();
-            for (int i = start; i < end; i++) {
-                userMsg.append("[").append(i + 1).append("] ")
-                       .append(cues.get(i).originalText.replace("\n", " ").trim()).append("\n");
-            }
-
-            String reply = null;
-            Exception err1 = null;
-            if (primary != null && primary.apiKey != null && !primary.apiKey.trim().isEmpty()) {
-                try {
-                    reply = callProfileWithKeyRotation(primary, sysPrompt, userMsg.toString());
-                    usedProvider = primary.name;
-                } catch (Exception e) { err1 = e; }
-            }
-            if (reply == null && fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) {
-                reply = callProfileWithKeyRotation(fallback, sysPrompt, userMsg.toString());
-                usedProvider = fallback.name + " (Fallback)";
-            }
-            if (reply == null) {
-                throw (err1 != null ? err1 : new IllegalStateException("กรุณาใส่ API Key ในหน้าตั้งค่าก่อนแปลภาษา"));
-            }
-
-            Map<Integer, String> parsed = parseNumberedLines(reply);
-            for (int i = start; i < end; i++) {
-                String tr = parsed.get(i + 1);
-                if (tr != null && !tr.trim().isEmpty()) {
-                    cues.get(i).translatedText = ThaiNaturalizerBridge.polish(tr.trim());
-                }
-            }
-            if (listener != null) listener.onBatch(end, total, usedProvider);
+        List<int[]> ranges = new ArrayList<>();
+        for (int start = 0; start < total; start += batchSize) {
+            ranges.add(new int[]{ start, Math.min(total, start + batchSize) });
         }
-        return usedProvider;
+
+        // ยิงแปลขนาน 2 ก้อนพร้อมกัน (ลดเวลาแปลลงเกือบครึ่งและไม่ชน Rate Limit ง่าย)
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Future<?>> futures = new ArrayList<>();
+        AtomicReference<Exception> firstError = new AtomicReference<>(null);
+
+        try {
+            for (int[] r : ranges) {
+                final int start = r[0], end = r[1];
+                futures.add(pool.submit(() -> {
+                    if (cancelled.get() || firstError.get() != null) return;
+                    try {
+                        StringBuilder userMsg = new StringBuilder();
+                        for (int i = start; i < end; i++) {
+                            userMsg.append("[").append(i + 1).append("] ")
+                                   .append(cues.get(i).originalText.replace("\n", " ").trim()).append("\n");
+                        }
+                        String reply = null;
+                        Exception err1 = null;
+                        if (primary != null && primary.apiKey != null && !primary.apiKey.trim().isEmpty()) {
+                            try {
+                                reply = callProfileWithKeyRotation(primary, sysPrompt, userMsg.toString());
+                                usedProvider.set(primary.name);
+                            } catch (Exception e) { err1 = e; }
+                        }
+                        if (reply == null && fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) {
+                            reply = callProfileWithKeyRotation(fallback, sysPrompt, userMsg.toString());
+                            usedProvider.set(fallback.name + " (Fallback)");
+                        }
+                        if (reply == null) {
+                            throw (err1 != null ? err1 : new IllegalStateException("กรุณาใส่ API Key ในหน้าตั้งค่าก่อนแปลภาษา"));
+                        }
+
+                        Map<Integer, String> parsed = parseNumberedLines(reply);
+                        for (int i = start; i < end; i++) {
+                            String tr = parsed.get(i + 1);
+                            if (tr != null && !tr.trim().isEmpty()) {
+                                cues.get(i).translatedText = ThaiNaturalizerBridge.polish(tr.trim());
+                            }
+                        }
+                        int done = doneCount.addAndGet(end - start);
+                        if (listener != null) listener.onBatch(Math.min(done, total), total, usedProvider.get());
+                    } catch (Exception e) {
+                        firstError.compareAndSet(null, e);
+                    }
+                }));
+            }
+            for (Future<?> f : futures) {
+                try { f.get(); } catch (Exception ignored) {}
+            }
+            if (firstError.get() != null && !cancelled.get()) throw firstError.get();
+        } finally {
+            pool.shutdownNow();
+        }
+        return usedProvider.get();
     }
 
     private static String buildSystemPrompt(V2Store store, String sceneContext) {
@@ -104,20 +135,25 @@ public class V2AiTranslator {
     private static String callProfileWithKeyRotation(V2Store.AiProfile p, String sys, String user) throws Exception {
         String[] keys = p.apiKey.split(",");
         Exception lastErr = null;
-        for (String k : keys) {
-            String key = k.trim();
-            if (key.isEmpty()) continue;
-            try {
-                return callModel(p, key, sys, user);
-            } catch (Exception e) { lastErr = e; }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            for (String k : keys) {
+                String key = k.trim();
+                if (key.isEmpty()) continue;
+                try {
+                    return callModel(p, key, sys, user);
+                } catch (Exception e) {
+                    lastErr = e;
+                    if (e.getMessage() != null && e.getMessage().contains("429")) {
+                        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                    }
+                }
+            }
         }
         throw (lastErr != null ? lastErr : new IllegalStateException("ไม่มีคีย์ที่ใช้งานได้สำหรับ " + p.name));
     }
 
     private static String callModel(V2Store.AiProfile p, String apiKey, String sys, String user) throws Exception {
-        if ("gemini".equalsIgnoreCase(p.type)) {
-            return callGemini(p.model, apiKey, sys, user);
-        }
+        if ("gemini".equalsIgnoreCase(p.type)) return callGemini(p.model, apiKey, sys, user);
         String base = (p.baseUrl == null ? "" : p.baseUrl.trim());
         if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
         String endpoint = base.endsWith("/chat/completions") ? base : (base + "/chat/completions");
@@ -134,17 +170,15 @@ public class V2AiTranslator {
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setConnectTimeout(30_000);
-        conn.setReadTimeout(90_000); // เผื่อเวลา 90s สำหรับ NVIDIA NIM โมเดลใหญ่
+        conn.setReadTimeout(90_000);
         conn.setRequestProperty("Authorization", "Bearer " + apiKey);
         conn.setRequestProperty("Content-Type", "application/json");
         try (OutputStream os = conn.getOutputStream()) {
             os.write(body.toString().getBytes(StandardCharsets.UTF_8));
         }
-
         int code = conn.getResponseCode();
         String resp = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
         if (code < 200 || code >= 300) throw new IllegalStateException(p.name + " HTTP " + code + ": " + resp);
-
         JSONObject obj = new JSONObject(resp);
         return obj.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
     }
