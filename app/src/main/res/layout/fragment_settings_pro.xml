@@ -103,7 +103,10 @@
                 android:layout_marginTop="8dp">
 
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Model Name" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
-                <EditText android:id="@+id/et_model_name" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:padding="10dp" android:text="llama-3.3-70b-versatile" android:textColor="@color/pro_text_primary"/>
+                <EditText android:id="@+id/et_model_name" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:padding="10dp" android:text="openai/gpt-oss-120b" android:textColor="@color/pro_text_primary"/>
+
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="Custom Base URL (ใช้เมื่อเลือก provider = custom เช่น https://host/v1)" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
+                <EditText android:id="@+id/et_custom_base_url" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:padding="10dp" android:inputType="textUri" android:hint="https://api.example.com/v1" android:textColorHint="@color/pro_text_muted" android:textColor="@color/pro_text_primary"/>
 
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="System Memory / Glossary Prompt (Global Scope)" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
                 <EditText android:id="@+id/et_system_memory" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="84dp" android:gravity="top" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:hint="เช่น แปลเป็นภาษาไทยที่เป็นธรรมชาติ คงชื่อเฉพาะไว้..." android:textColorHint="@color/pro_text_muted" android:padding="10dp" android:textColor="@color/pro_text_primary"/>

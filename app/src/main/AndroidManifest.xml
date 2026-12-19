@@ -7,37 +7,58 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- allowBackup=false: keeps encrypted API-key prefs / models / checkpoints out of cloud backup
+         (a restored keystore-encrypted blob cannot be decrypted on another device anyway). -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.SubXStudio">
 
+        <!-- Legacy classic UI (TranscribeFragment/QueueManager). Not reachable from the launcher;
+             kept un-exported until it is deleted or re-linked (see claude.subx.handoff.md). -->
         <activity
             android:name=".MainActivity"
-            android:exported="true"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".core.TranscribeForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-            <service android:name=".service.SubXForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
-    
+
+        <!-- Legacy QueueManager uses this one; it was missing from the manifest before. -->
+        <service
+            android:name=".core.SubXForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Pro pipeline service (ASR / translate / batch / burn-in). -->
+        <service
+            android:name=".service.SubXForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <activity
             android:name="com.subx.studio.ui.SubXStudioProActivity"
             android:exported="true"
             android:theme="@style/Theme.SubXStudioPro">
+            
+        </activity>
+
+    
+        <activity
+            android:name=".v2.SubXV2MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.AppCompat.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
+        <service
+            android:name=".v2.V2PipelineService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

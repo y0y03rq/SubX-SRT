@@ -1,0 +1,199 @@
+package com.subx.studio.v2;
+
+import com.subx.studio.model.SubtitleCue;
+import com.subx.studio.translate.ThaiNaturalizerBridge;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class V2AiTranslator {
+
+    public interface ProgressListener {
+        void onBatch(int done, int total, String providerName);
+    }
+
+    public static String testProfile(V2Store.AiProfile profile) throws Exception {
+        if (profile == null || profile.apiKey == null || profile.apiKey.trim().isEmpty()) {
+            throw new IllegalStateException("กรุณาใส่ API Key ก่อนทดสอบ");
+        }
+        String firstKey = profile.apiKey.split(",")[0].trim();
+        String resp = callModel(profile, firstKey, "You are a helpful assistant.", "Reply with only: OK");
+        if (resp == null || resp.trim().isEmpty()) throw new IllegalStateException("ไม่ได้รับข้อความตอบกลับ");
+        return resp.trim();
+    }
+
+    public static String translateAll(
+            V2Store store,
+            List<SubtitleCue> cues,
+            String sceneContext,
+            AtomicBoolean cancelled,
+            ProgressListener listener
+    ) throws Exception {
+        V2Store.AiProfile primary = store.findProfile(store.primaryProfileId);
+        V2Store.AiProfile fallback = store.findProfile(store.fallbackProfileId);
+        if (fallback != null && primary != null && fallback.id.equals(primary.id)) fallback = null;
+
+        String sysPrompt = buildSystemPrompt(store, sceneContext);
+        int batchSize = 20;
+        int total = cues.size();
+        String usedProvider = primary != null ? primary.name : "AI";
+
+        for (int start = 0; start < total && !cancelled.get(); start += batchSize) {
+            int end = Math.min(total, start + batchSize);
+            StringBuilder userMsg = new StringBuilder();
+            for (int i = start; i < end; i++) {
+                userMsg.append("[").append(i + 1).append("] ")
+                       .append(cues.get(i).originalText.replace("\n", " ").trim()).append("\n");
+            }
+
+            String reply = null;
+            Exception err1 = null;
+            if (primary != null && primary.apiKey != null && !primary.apiKey.trim().isEmpty()) {
+                try {
+                    reply = callProfileWithKeyRotation(primary, sysPrompt, userMsg.toString());
+                    usedProvider = primary.name;
+                } catch (Exception e) { err1 = e; }
+            }
+            if (reply == null && fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) {
+                reply = callProfileWithKeyRotation(fallback, sysPrompt, userMsg.toString());
+                usedProvider = fallback.name + " (Fallback)";
+            }
+            if (reply == null) {
+                throw (err1 != null ? err1 : new IllegalStateException("กรุณาใส่ API Key ในหน้าตั้งค่าก่อนแปลภาษา"));
+            }
+
+            Map<Integer, String> parsed = parseNumberedLines(reply);
+            for (int i = start; i < end; i++) {
+                String tr = parsed.get(i + 1);
+                if (tr != null && !tr.trim().isEmpty()) {
+                    cues.get(i).translatedText = ThaiNaturalizerBridge.polish(tr.trim());
+                }
+            }
+            if (listener != null) listener.onBatch(end, total, usedProvider);
+        }
+        return usedProvider;
+    }
+
+    private static String buildSystemPrompt(V2Store store, String sceneContext) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(store.customPrompt == null || store.customPrompt.trim().isEmpty() ? V2Store.DEFAULT_PROMPT : store.customPrompt.trim());
+        if (store.systemMemory != null && !store.systemMemory.trim().isEmpty()) {
+            sb.append("\n\n[System Memory / ข้อมูลประจำเรื่อง]\n").append(store.systemMemory.trim());
+        }
+        if (sceneContext != null && !sceneContext.trim().isEmpty()) {
+            sb.append("\n\n[บริบทฉากเพิ่มเติมสำหรับงานนี้]\n").append(sceneContext.trim());
+        }
+        return sb.toString();
+    }
+
+    private static String callProfileWithKeyRotation(V2Store.AiProfile p, String sys, String user) throws Exception {
+        String[] keys = p.apiKey.split(",");
+        Exception lastErr = null;
+        for (String k : keys) {
+            String key = k.trim();
+            if (key.isEmpty()) continue;
+            try {
+                return callModel(p, key, sys, user);
+            } catch (Exception e) { lastErr = e; }
+        }
+        throw (lastErr != null ? lastErr : new IllegalStateException("ไม่มีคีย์ที่ใช้งานได้สำหรับ " + p.name));
+    }
+
+    private static String callModel(V2Store.AiProfile p, String apiKey, String sys, String user) throws Exception {
+        if ("gemini".equalsIgnoreCase(p.type)) {
+            return callGemini(p.model, apiKey, sys, user);
+        }
+        String base = (p.baseUrl == null ? "" : p.baseUrl.trim());
+        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        String endpoint = base.endsWith("/chat/completions") ? base : (base + "/chat/completions");
+
+        JSONObject body = new JSONObject();
+        body.put("model", p.model == null ? "" : p.model.trim());
+        body.put("temperature", 0.25);
+        JSONArray msgs = new JSONArray();
+        msgs.put(new JSONObject().put("role", "system").put("content", sys));
+        msgs.put(new JSONObject().put("role", "user").put("content", user));
+        body.put("messages", msgs);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(30_000);
+        conn.setReadTimeout(90_000); // เผื่อเวลา 90s สำหรับ NVIDIA NIM โมเดลใหญ่
+        conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+        conn.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+
+        int code = conn.getResponseCode();
+        String resp = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+        if (code < 200 || code >= 300) throw new IllegalStateException(p.name + " HTTP " + code + ": " + resp);
+
+        JSONObject obj = new JSONObject(resp);
+        return obj.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+    }
+
+    private static String callGemini(String model, String apiKey, String sys, String user) throws Exception {
+        String m = (model == null || model.trim().isEmpty()) ? "gemini-2.5-flash" : model.trim();
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent?key=" + apiKey;
+        JSONObject body = new JSONObject();
+        body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", sys))));
+        body.put("contents", new JSONArray().put(new JSONObject().put("role", "user")
+            .put("parts", new JSONArray().put(new JSONObject().put("text", user)))));
+        body.put("generationConfig", new JSONObject().put("temperature", 0.25));
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(30_000);
+        conn.setReadTimeout(90_000);
+        conn.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        String resp = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+        if (code < 200 || code >= 300) throw new IllegalStateException("Gemini HTTP " + code + ": " + resp);
+        JSONObject obj = new JSONObject(resp);
+        return obj.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
+            .getJSONArray("parts").getJSONObject(0).getString("text");
+    }
+
+    private static Map<Integer, String> parseNumberedLines(String text) {
+        Map<Integer, String> map = new HashMap<>();
+        Pattern pat = Pattern.compile("^\\s*\\[?(\\d+)\\]?[\\.:\\)\\-]?\\s*(.+)$");
+        for (String line : text.split("\n")) {
+            Matcher m = pat.matcher(line);
+            if (m.find()) {
+                try { map.put(Integer.parseInt(m.group(1)), m.group(2).trim()); } catch (Exception ignored) {}
+            }
+        }
+        return map;
+    }
+
+    private static String readStream(InputStream is) throws Exception {
+        if (is == null) return "";
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (BufferedInputStream bis = new BufferedInputStream(is)) {
+            byte[] buf = new byte[8192]; int n;
+            while ((n = bis.read(buf)) > 0) bos.write(buf, 0, n);
+        }
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+    }
+}

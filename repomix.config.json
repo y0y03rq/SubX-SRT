@@ -1,0 +1,29 @@
+{
+  "output": {
+    "filePath": "subx-packed.xml",
+    "style": "xml",
+    "removeComments": false,
+    "showLineNumbers": true
+  },
+  "include": [
+    "app/src/main/java/com/subx/studio/**/*.java",
+    "app/src/main/res/layout/*.xml",
+    "app/src/main/res/menu/*.xml",
+    "app/src/main/AndroidManifest.xml",
+    "app/build.gradle*",
+    "build.gradle*",
+    "settings.gradle*"
+  ],
+  "ignore": {
+    "useGitignore": true,
+    "useDefaultPatterns": true,
+    "customPatterns": [
+      "**/build/**",
+      "**/*.class",
+      "**/*.dex",
+      "**/*.bak*",
+      "**/*.aar",
+      "**/*.so"
+    ]
+  }
+}

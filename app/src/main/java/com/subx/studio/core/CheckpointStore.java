@@ -40,19 +40,42 @@ public class CheckpointStore {
             JSONArray arr = new JSONArray();
             for (SubtitleCue cue : cues) arr.put(cue.toJson());
             root.put("cues", arr);
-            try (FileOutputStream fos = new FileOutputStream(new File(checkpointDir, fingerprint + "_asr.json"))) {
+            // write to a temp file then rename, so a kill mid-write cannot leave corrupt JSON
+            File dest = new File(checkpointDir, safeName(fingerprint) + "_asr.json");
+            File tmp = new File(checkpointDir, safeName(fingerprint) + "_asr.json.tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(root.toString().getBytes(StandardCharsets.UTF_8));
+                fos.getFD().sync();
+            }
+            if (!tmp.renameTo(dest)) {
+                if (dest.exists()) dest.delete();
+                tmp.renameTo(dest);
             }
         } catch (Exception ignored) {}
     }
 
+    /** Checkpoint keys come from file names / fingerprints: never let them contain path characters. */
+    private static String safeName(String key) {
+        return key == null ? "null" : key.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    public void clearAsrCheckpoint(String fingerprint) {
+        File f = new File(checkpointDir, safeName(fingerprint) + "_asr.json");
+        if (f.exists()) f.delete();
+    }
+
     public CheckpointData loadAsrCheckpoint(String fingerprint) {
-        File file = new File(checkpointDir, fingerprint + "_asr.json");
+        File file = new File(checkpointDir, safeName(fingerprint) + "_asr.json");
         if (!file.exists()) return null;
         try (FileInputStream fis = new FileInputStream(file)) {
             byte[] data = new byte[(int) file.length()];
-            int read = fis.read(data);
-            JSONObject root = new JSONObject(new String(data, 0, Math.max(0, read), StandardCharsets.UTF_8));
+            int off = 0;
+            while (off < data.length) {          // a single read() may return fewer bytes than asked
+                int r = fis.read(data, off, data.length - off);
+                if (r < 0) break;
+                off += r;
+            }
+            JSONObject root = new JSONObject(new String(data, 0, off, StandardCharsets.UTF_8));
             JSONArray arr = root.optJSONArray("cues");
             List<SubtitleCue> cues = new ArrayList<>();
             if (arr != null) {
@@ -78,8 +101,7 @@ public class CheckpointStore {
     }
 
     public static void clear(Context ctx, String key) {
-        File f = new File(new File(ctx.getFilesDir(), "checkpoints"), key + "_asr.json");
-        if (f.exists()) f.delete();
+        new CheckpointStore(ctx).clearAsrCheckpoint(key);
     }
 
     public static class CheckpointData {

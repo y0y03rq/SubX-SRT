@@ -26,7 +26,7 @@ public class CentralizedExportEngine {
         for (SubtitleCue c : cues) {
             if (!c.hasValidTiming()) rep.errors.add("Cue #" + c.cueId + " มี timestamp ไม่ถูกต้อง");
             if (prevEnd > c.startMs) rep.warnings.add("Cue #" + c.cueId + " ทับซ้อนกับ cue ก่อนหน้า");
-            if ((mode == ContentMode.THAI || mode == ContentMode.BOTH) && c.translatedText.trim().isEmpty()) {
+            if ((mode == ContentMode.THAI || mode == ContentMode.BOTH) && (c.translatedText == null || c.translatedText.trim().isEmpty())) {
                 rep.warnings.add("Cue #" + c.cueId + " ยังไม่มีคำแปลภาษาไทย");
             }
             prevEnd = c.endMs;
@@ -58,11 +58,19 @@ public class CentralizedExportEngine {
         return mediaDir;
     }
 
+    /** Thai text when asked and available, otherwise the original (never an empty block). */
+    private static String pick(SubtitleCue c, boolean thai) {
+        String t = thai ? c.translatedText : c.originalText;
+        if (t == null || t.trim().isEmpty()) t = c.originalText;
+        return t == null ? "" : t.trim();
+    }
+
     public static String toSrt(List<SubtitleCue> cues, boolean thai) {
         StringBuilder sb = new StringBuilder();
         int idx = 1;
         for (SubtitleCue c : cues) {
-            String txt = thai ? c.translatedText : c.originalText;
+            String txt = pick(c, thai);
+            if (txt.isEmpty()) continue;
             sb.append(idx++).append("\n")
               .append(fmtTime(c.startMs, ',')).append(" --> ").append(fmtTime(c.endMs, ',')).append("\n")
               .append(txt).append("\n\n");
@@ -73,7 +81,8 @@ public class CentralizedExportEngine {
     public static String toVtt(List<SubtitleCue> cues, boolean thai) {
         StringBuilder sb = new StringBuilder("WEBVTT\n\n");
         for (SubtitleCue c : cues) {
-            String txt = thai ? c.translatedText : c.originalText;
+            String txt = pick(c, thai);
+            if (txt.isEmpty()) continue;
             sb.append(fmtTime(c.startMs, '.')).append(" --> ").append(fmtTime(c.endMs, '.')).append("\n")
               .append(txt).append("\n\n");
         }
@@ -82,7 +91,7 @@ public class CentralizedExportEngine {
 
     public static String toTxt(List<SubtitleCue> cues, boolean thai) {
         StringBuilder sb = new StringBuilder();
-        for (SubtitleCue c : cues) sb.append(thai ? c.translatedText : c.originalText).append("\n");
+        for (SubtitleCue c : cues) { String t = pick(c, thai); if (!t.isEmpty()) sb.append(t).append("\n"); }
         return sb.toString();
     }
 
@@ -92,7 +101,8 @@ public class CentralizedExportEngine {
     }
 
     private static String sanitize(String name) {
-        return name.replaceAll("[^a-zA-Z0-9._\\-ก-๙]", "_");
+        String s = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();   // keep Thai/Japanese/Chinese letters
+        return s.isEmpty() ? "subx_output" : s;
     }
 
     private static void writeText(File f, String content) throws Exception {

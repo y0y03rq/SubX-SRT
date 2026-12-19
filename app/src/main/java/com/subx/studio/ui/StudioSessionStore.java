@@ -6,6 +6,7 @@ import com.subx.studio.transcribe.AudioTrackInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Stack;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class StudioSessionStore {
     private static final StudioSessionStore INSTANCE = new StudioSessionStore();
@@ -17,7 +18,8 @@ public class StudioSessionStore {
     public List<AudioTrackInfo> tracks = new ArrayList<>();
     public int selectedTrackIndex = 0;
 
-    public final List<SubtitleCue> cues = new ArrayList<>();
+    // CopyOnWriteArrayList: the foreground service mutates this list while the UI iterates it
+    public final List<SubtitleCue> cues = new CopyOnWriteArrayList<>();
     private final Stack<List<SubtitleCue>> undoStack = new Stack<>();
     private final Stack<List<SubtitleCue>> redoStack = new Stack<>();
 
@@ -25,7 +27,7 @@ public class StudioSessionStore {
     public int progressPercent = 0;
     public String statusDetail = "พร้อมทำงาน — เลือกไฟล์สื่อเพื่อเริ่มต้น";
 
-    public void pushUndoSnapshot() {
+    public synchronized void pushUndoSnapshot() {
         undoStack.push(cloneCues(cues));
         redoStack.clear();
     }
@@ -33,7 +35,7 @@ public class StudioSessionStore {
     public boolean canUndo() { return !undoStack.isEmpty(); }
     public boolean canRedo() { return !redoStack.isEmpty(); }
 
-    public boolean undo() {
+    public synchronized boolean undo() {
         if (undoStack.isEmpty()) return false;
         redoStack.push(cloneCues(cues));
         cues.clear();
@@ -41,7 +43,7 @@ public class StudioSessionStore {
         return true;
     }
 
-    public boolean redo() {
+    public synchronized boolean redo() {
         if (redoStack.isEmpty()) return false;
         undoStack.push(cloneCues(cues));
         cues.clear();

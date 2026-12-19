@@ -19,6 +19,7 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import com.subx.studio.R;
+import com.subx.studio.core.ProPrefs;
 import com.subx.studio.memory.SystemMemoryManager;
 import com.subx.studio.security.ApiKeyTester;
 import com.subx.studio.security.SecureKeyStore;
@@ -33,7 +34,7 @@ import java.util.concurrent.Executors;
 public class SettingsProFragment extends Fragment {
     private final String[] providers = {"groq", "gemini", "custom"};
     private Spinner spinnerProvider;
-    private EditText etApiKey, etModel, etMemory;
+    private EditText etApiKey, etModel, etMemory, etCustomUrl;
     private TextView tvTestStatus, tvMemWarning;
 
     @Nullable
@@ -44,13 +45,14 @@ public class SettingsProFragment extends Fragment {
         etApiKey = v.findViewById(R.id.et_api_key);
         etModel = v.findViewById(R.id.et_model_name);
         etMemory = v.findViewById(R.id.et_system_memory);
+        etCustomUrl = v.findViewById(R.id.et_custom_base_url);
         tvTestStatus = v.findViewById(R.id.tv_key_test_status);
         tvMemWarning = v.findViewById(R.id.tv_memory_warning);
         LinearLayout advContent = v.findViewById(R.id.layout_advanced_content);
         TextView btnToggleAdv = v.findViewById(R.id.btn_toggle_advanced);
 
         Context ctx = requireContext();
-        SharedPreferences prefs = ctx.getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
+        SharedPreferences prefs = ctx.getSharedPreferences(ProPrefs.FILE, Context.MODE_PRIVATE);
         SecureKeyStore keyStore = new SecureKeyStore(ctx);
         SystemMemoryManager memMgr = new SystemMemoryManager(ctx);
 
@@ -96,11 +98,13 @@ public class SettingsProFragment extends Fragment {
                 String pr = providers[pos];
                 prefs.edit().putString("provider", pr).apply();
                 etApiKey.setText(keyStore.getActiveKey(pr));
+                etModel.setText(ProPrefs.model(prefs, pr));   // each provider keeps its own model (Gemini used to inherit the Groq one)
             }
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
 
-        etModel.setText(prefs.getString("model", "llama-3.3-70b-versatile"));
+        etModel.setText(ProPrefs.model(prefs, savedProv));
+        etCustomUrl.setText(ProPrefs.customBaseUrl(prefs));
         List<SystemMemoryManager.MemoryEntry> entries = memMgr.getEntries();
         if (!entries.isEmpty()) etMemory.setText(entries.get(0).content);
 
@@ -123,9 +127,7 @@ public class SettingsProFragment extends Fragment {
         v.findViewById(R.id.btn_test_key).setOnClickListener(x -> {
             String pr = providers[spinnerProvider.getSelectedItemPosition()];
             String key = etApiKey.getText().toString().trim();
-            String url = "gemini".equals(pr)
-                ? "https://generativelanguage.googleapis.com/v1beta/openai/models"
-                : "https://api.groq.com/openai/v1/models";
+            String url = ProPrefs.endpoint(prefs, pr).replace("/chat/completions", "/models");
             tvTestStatus.setVisibility(View.VISIBLE);
             tvTestStatus.setText("กำลังทดสอบการเชื่อมต่อ...");
             tvTestStatus.setBackgroundResource(R.drawable.bg_pro_pill_info);
@@ -138,7 +140,9 @@ public class SettingsProFragment extends Fragment {
         });
 
         v.findViewById(R.id.btn_save_advanced).setOnClickListener(x -> {
-            prefs.edit().putString("model", etModel.getText().toString().trim()).apply();
+            String curProv = providers[spinnerProvider.getSelectedItemPosition()];
+            ProPrefs.setModel(prefs, curProv, etModel.getText().toString());
+            ProPrefs.setCustomBaseUrl(prefs, etCustomUrl.getText().toString());
             String memText = etMemory.getText().toString().trim();
             memMgr.saveEntries(Collections.singletonList(new SystemMemoryManager.MemoryEntry("global_1", "Global", "Style", memText, true)));
             SystemMemoryManager.CompiledPromptResult check = memMgr.compileForTranslation("Global", 4000);

@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 
 public final class AutoSaver {
     public static String saveSrt(Context ctx, String baseName, String content) throws Exception {
-        String clean = baseName.replaceAll("\\.[^.]+$", "").replaceAll("[^a-zA-Z0-9._\\-\\u0E00-\\u0E7F]", "_");
+        String clean = baseName.replaceAll("\\.[^.]+$", "").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
         if (clean.isEmpty()) clean = "subtitle_" + System.currentTimeMillis();
         String fileName = clean + ".srt";
 

@@ -3,11 +3,14 @@ package com.subx.studio.service;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.*;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
 import com.subx.studio.core.CheckpointStore;
 import com.subx.studio.core.JobDatabaseHelper;
+import com.subx.studio.core.ProPrefs;
 import com.subx.studio.core.BatchQueueManager;
 import com.subx.studio.export.CentralizedExportEngine;
 import com.subx.studio.export.DownloadsSrtSaver;
@@ -20,6 +23,7 @@ import com.subx.studio.translate.*;
 import com.subx.studio.ui.StudioSessionStore;
 import com.subx.studio.ui.SubXStudioProActivity;
 
+import java.io.File;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,31 +46,118 @@ public class SubXForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
-        String action = intent.getAction();
+        String action = intent == null ? null : intent.getAction();
+
         if (ACTION_CANCEL.equals(action)) {
+            // started with plain startService() (notification button / UI), so no startForeground() is needed
             cancelled.set(true);
-            publishState("IDLE", 0, "กำลังยกเลิกงาน...", false);
-            stopForegroundCompat(); stopSelf();
+            if (isRunning.get()) {
+                publishState("IDLE", StudioSessionStore.get().progressPercent, "กำลังยกเลิกงาน...", true);
+                // the worker thread notices `cancelled`, saves its checkpoint and calls finishService()
+            } else {
+                stopForegroundCompat();
+                stopSelf();
+            }
             return START_NOT_STICKY;
         }
-        if (isRunning.get()) return START_NOT_STICKY;
+
+        // Every other start comes from startForegroundService(): call startForeground() FIRST, always.
+        // Before, a second tap while a job was running (or an unknown action) returned early without
+        // it, which crashes the app with ForegroundServiceDidNotStartInTimeException.
+        String label = ACTION_START_TRANSLATE.equals(action) ? "กำลังเตรียมแปลซับภาษาไทย..."
+                : ACTION_START_BATCH.equals(action) ? "กำลังเริ่มรันคิวหลายไฟล์..."
+                : ACTION_START_BURNIN.equals(action) ? "กำลังเตรียมฝังซับลงวิดีโอ (Hardsub)..."
+                : "กำลังเตรียมถอดเสียง SenseVoice...";
+        startForegroundCompat(label, 0);
+
+        if (isRunning.get()) return START_NOT_STICKY;          // already busy: keep the current job
 
         if (ACTION_START_ASR.equals(action)) {
-            startForegroundCompat("กำลังเตรียมถอดเสียง SenseVoice...", 0);
             runAsrJob();
         } else if (ACTION_START_TRANSLATE.equals(action)) {
-            startForegroundCompat("กำลังเตรียมแปลซับภาษาไทย...", 15);
             runTranslateJob();
         } else if (ACTION_START_BATCH.equals(action)) {
-            startForegroundCompat("กำลังเริ่มรันคิวหลายไฟล์...", 0);
             runBatchQueueJob();
         } else if (ACTION_START_BURNIN.equals(action)) {
-            boolean dual = intent.getBooleanExtra("dual_sub", false);
-            startForegroundCompat("กำลังเตรียมฝังซับลงวิดีโอ (Hardsub)...", 0);
-            runBurnInJob(dual);
+            runBurnInJob(intent.getBooleanExtra("dual_sub", false));
+        } else {
+            stopForegroundCompat();
+            stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        cancelled.set(true);
+        executor.shutdownNow();
+        super.onDestroy();
+    }
+
+    /** Silero-VAD + SenseVoice engine, or null when model / silero_vad.onnx is missing (-> energy-VAD fallback). */
+    private SenseVoiceEngine createSileroEngine(String lang) {
+        try {
+            File model = SenseVoiceBridge.findModelFile(this, "model.int8.onnx");
+            File tokens = SenseVoiceBridge.findModelFile(this, "tokens.txt");
+            ModelManager mm = new ModelManager(this);
+            if (!model.exists() || !tokens.exists() || !mm.extractVadFromAssets()) return null;
+            int threads = EngineHolder.suggestThreads();
+            SenseVoiceEngine e = new SenseVoiceEngine();
+            e.init(this, model, tokens, mm.vadFile(), threads, lang);
+            return e;
+        } catch (Throwable t) {
+            Log.w("SubX", "Silero engine unavailable, using energy VAD: " + t);
+            return null;
+        }
+    }
+
+    private interface AsrTick { void onChunk(long endMs, long safeResumeMs, int cueCount); }
+
+    private static void addCue(List<SubtitleCue> out, long startMs, long endMs, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        out.add(new SubtitleCue(out.size() + 1, startMs, Math.max(endMs, startMs + 200), text.trim(), ""));
+    }
+
+    /**
+     * Shared ASR pipeline for single-file and batch jobs.
+     * Preferred path: Silero VAD (stateful across windows, copes with music/BGM) + SenseVoice.
+     * Fallback: the old fixed-threshold energy VAD (SmartSpeechSegmenter) + SenseVoiceBridge.
+     * `safeResumeMs` is where a later run may restart without losing speech that was still
+     * buffered inside the VAD when the checkpoint was written.
+     */
+    private void transcribeInto(Uri uri, int track, long resumeMs, List<SubtitleCue> generated,
+                                AsrBenchmarkMetrics metrics, AsrTick tick) throws Exception {
+        final SenseVoiceEngine silero = createSileroEngine("auto");
+        publishState("ASR", 5, silero != null ? "VAD: Silero (แม่นยำ)" : "VAD: Energy (สำรอง — ไม่พบ silero_vad.onnx)", true);
+        try {
+            StreamingAudioDecoder.decodeTo16kMonoStream(this, uri, track, resumeMs, cancelled, metrics,
+                (pcm, chunkStartMs) -> {
+                    long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
+                    long safe = endMs;
+                    if (silero != null) {
+                        for (SenseVoiceEngine.Segment seg : silero.feed(pcm)) {
+                            addCue(generated, seg.startMs + resumeMs, seg.endMs + resumeMs, seg.text);
+                        }
+                        safe = generated.isEmpty() ? resumeMs : Math.max(resumeMs, generated.get(generated.size() - 1).endMs);
+                    } else {
+                        List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
+                        for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
+                            if (cancelled.get()) break;
+                            SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
+                                getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, EngineHolder.suggestThreads(), "auto", metrics);
+                            if (cue != null) generated.add(cue);
+                        }
+                    }
+                    tick.onChunk(endMs, safe, generated.size());
+                });
+            if (silero != null && !cancelled.get()) {
+                for (SenseVoiceEngine.Segment seg : silero.finish()) {
+                    addCue(generated, seg.startMs + resumeMs, seg.endMs + resumeMs, seg.text);
+                }
+            }
+        } finally {
+            if (silero != null) { try { silero.close(); } catch (Throwable ignored) {} }
+        }
     }
 
     private void runAsrJob() {
@@ -78,7 +169,7 @@ public class SubXForegroundService extends Service {
             CheckpointStore cpStore = new CheckpointStore(this);
             if (s.selectedMediaUri == null) { publishState("IDLE", 0, "ไม่พบไฟล์สื่อ", false); finishService(wl); return; }
 
-            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8-vad");
+            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8-silero-v2");
             CheckpointStore.CheckpointData prev = cpStore.loadAsrCheckpoint(fp);
             long resumeMs = (prev != null && prev.lastProcessedMs > 0) ? prev.lastProcessedMs : 0L;
 
@@ -94,22 +185,15 @@ public class SubXForegroundService extends Service {
             List<SubtitleCue> generated = (prev != null && prev.cues != null) ? new ArrayList<>(prev.cues) : new ArrayList<>();
 
             try {
-                StreamingAudioDecoder.decodeTo16kMonoStream(this, s.selectedMediaUri, s.selectedTrackIndex, resumeMs, cancelled, metrics,
-                    (pcm, chunkStartMs) -> {
-                        List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
-                        long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
-                        for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
-                            if (cancelled.get()) break;
-                            SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
-                                getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
-                            if (cue != null) generated.add(cue);
-                        }
-                        cpStore.saveAsrCheckpoint(fp, endMs, generated);
+                transcribeInto(s.selectedMediaUri, s.selectedTrackIndex, resumeMs, generated, metrics,
+                    (endMs, safeResumeMs, cueCount) -> {
+                        cpStore.saveAsrCheckpoint(fp, safeResumeMs, generated);
                         int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
                         task.status = TaskStatus.ASR_RUNNING; task.progressPercent = pct;
                         db.upsertJob(task);
-                        publishState("ASR", pct, "SenseVoice+VAD: ช่วง " + (endMs / 1000) + " วิ (" + generated.size() + " cues)", true);
+                        publishState("ASR", pct, "SenseVoice+VAD: ช่วง " + (endMs / 1000) + " วิ (" + cueCount + " cues)", true);
                     });
+                if (!cancelled.get()) cpStore.clearAsrCheckpoint(fp);   // finished: don't resume/replay a stale checkpoint next time
 
                 metrics.endToEndTimeMs = System.currentTimeMillis() - tStart;
                 s.pushUndoSnapshot();
@@ -137,20 +221,21 @@ public class SubXForegroundService extends Service {
             StudioSessionStore s = StudioSessionStore.get();
             JobDatabaseHelper db = new JobDatabaseHelper(this);
             try {
-                SharedPreferences prefs = getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
-                String provider = prefs.getString("provider", "groq");
+                SharedPreferences prefs = getSharedPreferences(ProPrefs.FILE, Context.MODE_PRIVATE);
+                String provider = ProPrefs.provider(prefs);
                 String apiKey = new SecureKeyStore(this).getActiveKey(provider);
                 if (apiKey.isEmpty()) { publishState("IDLE", 0, "กรุณาใส่ API Key ในแท็บ Settings ก่อน", false); return; }
 
                 publishState("TRANSLATE", 35, "กำลังแปลซับภาษาไทย + เกลาภาษาธรรมชาติ...", true);
                 SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(this).compileForTranslation("Global", 4000);
                 TranslationEngine.Config cfg = new TranslationEngine.Config();
-                cfg.baseUrl = "gemini".equals(provider)
-                    ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                    : "https://api.groq.com/openai/v1/chat/completions";
+                cfg.baseUrl = ProPrefs.endpoint(prefs, provider);
                 cfg.apiKey = apiKey;
-                cfg.model = prefs.getString("model", "llama-3.3-70b-versatile");
+                cfg.model = ProPrefs.model(prefs, provider);
                 cfg.systemPrompt = mem.prompt;
+                cfg.cancelled = cancelled;
+                cfg.progress = (done, total) -> publishState("TRANSLATE", 35 + (int) (60L * done / Math.max(1, total)),
+                        "แปลแล้ว " + done + "/" + total + " บรรทัด", true);
 
                 s.pushUndoSnapshot();
                 TranslationEngine.TranslationResult res = new TranslationEngine().translateCues(s.cues, cfg);
@@ -189,46 +274,47 @@ public class SubXForegroundService extends Service {
                     AsrBenchmarkMetrics metrics = new AsrBenchmarkMetrics();
                     List<SubtitleCue> generated = new ArrayList<>();
                     try {
-                        StreamingAudioDecoder.decodeTo16kMonoStream(this, entry.uri, 0, 0L, cancelled, metrics,
-                            (pcm, chunkStartMs) -> {
-                                List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
-                                long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
-                                for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
-                                    if (cancelled.get()) break;
-                                    SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
-                                        getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
-                                    if (cue != null) generated.add(cue);
-                                }
+                        transcribeInto(entry.uri, 0, 0L, generated, metrics,
+                            (endMs, safeResumeMs, cueCount) -> {
                                 int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
-                                publishState("ASR", pct, "คิว #" + currentQueueIdx + " (" + entry.displayName + "): " + generated.size() + " cues", true);
+                                publishState("ASR", pct, "คิว #" + currentQueueIdx + " (" + entry.displayName + "): " + cueCount + " cues", true);
                             });
+                        if (cancelled.get()) {
+                            // Before: the half-finished list was still translated and written to Downloads as if complete.
+                            entry.status = "PENDING";
+                            break;
+                        }
                         s.cues.clear();
                         s.cues.addAll(generated);
-                        SharedPreferences bPrefs = getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
+                        SharedPreferences bPrefs = getSharedPreferences(ProPrefs.FILE, Context.MODE_PRIVATE);
                         boolean autoTr = bPrefs.getBoolean("batch_auto_translate", true);
                         boolean useTranslated = false;
                         if (autoTr && !generated.isEmpty() && !cancelled.get()) {
-                            String provider = bPrefs.getString("provider", "groq");
+                            String provider = ProPrefs.provider(bPrefs);
                             String apiKey = new SecureKeyStore(this).getActiveKey(provider);
                             if (apiKey != null && !apiKey.isEmpty()) {
                                 try {
                                     publishState("TRANSLATE", 96, "คิว #" + currentQueueIdx + " กำลังแปลไทย + เกลาภาษา...", true);
                                     SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(this).compileForTranslation("Global", 4000);
                                     TranslationEngine.Config cfg = new TranslationEngine.Config();
-                                    cfg.baseUrl = "gemini".equals(provider)
-                                        ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                                        : "https://api.groq.com/openai/v1/chat/completions";
+                                    cfg.baseUrl = ProPrefs.endpoint(bPrefs, provider);
                                     cfg.apiKey = apiKey;
-                                    cfg.model = bPrefs.getString("model", "llama-3.3-70b-versatile");
+                                    cfg.model = ProPrefs.model(bPrefs, provider);
                                     cfg.systemPrompt = mem.prompt;
-                                    new TranslationEngine().translateCues(generated, cfg);
+                                    cfg.cancelled = cancelled;
+                                    TranslationEngine.TranslationResult trRes = new TranslationEngine().translateCues(generated, cfg);
                                     ThaiNaturalizerBridge.polishAll(generated);
                                     useTranslated = true;
+                                    if (trRes.isPartialWarning()) {
+                                        db.appendLog("batch_" + processed, entry.displayName, "BATCH_TR", "WARN",
+                                            "แปลตกหล่น " + trRes.missingCount + " บรรทัด (ใช้ต้นฉบับแทนบรรทัดนั้น)", "");
+                                    }
                                 } catch (Exception trEx) {
                                     db.appendLog("batch_" + processed, entry.displayName, "BATCH_TR", "WARN", "แปลไม่สำเร็จ บันทึกซับต้นฉบับแทน", trEx.toString());
                                 }
                             }
                         }
+                        if (cancelled.get()) { entry.status = "PENDING"; break; }
                         String srt = CentralizedExportEngine.buildSrt(generated, useTranslated);
                         String safeName = DownloadsSrtSaver.saveSrtToDownloads(getApplicationContext(), entry.displayName, srt);
                         entry.status = cancelled.get() ? "PENDING" : "DONE";
@@ -305,7 +391,7 @@ public class SubXForegroundService extends Service {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             if (pm != null) {
                 PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SubXStudio:PipelineLock");
-                wl.acquire(60 * 60 * 1000L);
+                wl.acquire(6 * 60 * 60 * 1000L);   // released in finishService(); 60 min used to expire mid-job on long videos
                 return wl;
             }
         } catch (Exception ignored) {}

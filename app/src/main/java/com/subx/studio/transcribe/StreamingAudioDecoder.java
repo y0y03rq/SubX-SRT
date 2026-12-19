@@ -1,6 +1,7 @@
 package com.subx.studio.transcribe;
 
 import android.content.Context;
+import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -75,12 +76,20 @@ public class StreamingAudioDecoder {
             int winPos = 0;
             long winStartMs = startFromMs;
 
+            // The decoder's OUTPUT format can differ from the container's track format
+            // (HE-AAC/SBR doubles the rate, some decoders output float PCM or other channel
+            // counts), so follow INFO_OUTPUT_FORMAT_CHANGED instead of trusting the input format.
+            int outRate = srcRate;
+            int outCh = Math.max(1, srcCh);
+            boolean outFloat = false;
+            StreamResampler resampler = new StreamResampler(outRate, TARGET_SAMPLE_RATE);
+
             while (!outDone && !cancelled.get()) {
                 if (!inDone) {
                     int inIdx = codec.dequeueInputBuffer(10_000);
                     if (inIdx >= 0) {
                         ByteBuffer inBuf = codec.getInputBuffer(inIdx);
-                        int sz = ex.readSampleData(inBuf, 0);
+                        int sz = inBuf == null ? -1 : ex.readSampleData(inBuf, 0);
                         if (sz < 0) {
                             codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                             inDone = true;
@@ -91,20 +100,34 @@ public class StreamingAudioDecoder {
                     }
                 }
                 int outIdx = codec.dequeueOutputBuffer(info, 10_000);
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat of = codec.getOutputFormat();
+                    int nr = of.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? of.getInteger(MediaFormat.KEY_SAMPLE_RATE) : outRate;
+                    int nc = of.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : outCh;
+                    outFloat = of.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                            && of.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT;
+                    if (nr > 0 && nr != outRate) {
+                        outRate = nr;
+                        resampler = new StreamResampler(outRate, TARGET_SAMPLE_RATE);
+                    }
+                    outCh = Math.max(1, nc);
+                    continue;
+                }
                 if (outIdx >= 0) {
                     ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
                     if (outBuf != null && info.size > 0) {
                         outBuf.position(info.offset);
                         outBuf.limit(info.offset + info.size);
                         outBuf.order(ByteOrder.LITTLE_ENDIAN);
-                        int frames = (info.size / 2) / Math.max(1, srcCh);
+                        int bytesPerSample = outFloat ? 4 : 2;
+                        int frames = info.size / (bytesPerSample * outCh);
                         float[] mono = new float[frames];
                         for (int f = 0; f < frames; f++) {
                             float s = 0f;
-                            for (int c = 0; c < srcCh; c++) s += outBuf.getShort() / 32768.0f;
-                            mono[f] = s / srcCh;
+                            for (int c = 0; c < outCh; c++) s += outFloat ? outBuf.getFloat() : outBuf.getShort() / 32768.0f;
+                            mono[f] = s / outCh;
                         }
-                        float[] resampled = resample(mono, srcRate, TARGET_SAMPLE_RATE);
+                        float[] resampled = resampler.push(mono);
                         int off = 0;
                         while (off < resampled.length && !cancelled.get()) {
                             int cp = Math.min(winSamples - winPos, resampled.length - off);
@@ -131,21 +154,5 @@ public class StreamingAudioDecoder {
             if (codec != null) { try { codec.stop(); } catch (Exception ignored) {} try { codec.release(); } catch (Exception ignored) {} }
             ex.release();
         }
-    }
-
-    private static float[] resample(float[] in, int sr, int dr) {
-        if (sr == dr || in.length == 0) return in;
-        int outLen = (int) Math.max(1, ((long) in.length * dr) / sr);
-        float[] out = new float[outLen];
-        double ratio = (double) sr / dr;
-        for (int i = 0; i < outLen; i++) {
-            double pos = i * ratio;
-            int idx = (int) pos;
-            double frac = pos - idx;
-            float s0 = in[Math.min(idx, in.length - 1)];
-            float s1 = in[Math.min(idx + 1, in.length - 1)];
-            out[i] = (float) (s0 + (s1 - s0) * frac);
-        }
-        return out;
     }
 }

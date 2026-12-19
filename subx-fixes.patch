@@ -1,0 +1,1329 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index eef703b..afaea11 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -7,28 +7,38 @@
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
+ 
++    <!-- allowBackup=false: keeps encrypted API-key prefs / models / checkpoints out of cloud backup
++         (a restored keystore-encrypted blob cannot be decrypted on another device anyway). -->
+     <application
+-        android:allowBackup="true"
++        android:allowBackup="false"
+         android:label="@string/app_name"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.SubXStudio">
+ 
++        <!-- Legacy classic UI (TranscribeFragment/QueueManager). Not reachable from the launcher;
++             kept un-exported until it is deleted or re-linked (see claude.subx.handoff.md). -->
+         <activity
+             android:name=".MainActivity"
+-            android:exported="true"
+-            android:windowSoftInputMode="adjustResize">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                
+-            </intent-filter>
+-        </activity>
++            android:exported="false"
++            android:windowSoftInputMode="adjustResize" />
+ 
+         <service
+             android:name=".core.TranscribeForegroundService"
+             android:exported="false"
+             android:foregroundServiceType="dataSync" />
+-            <service android:name=".service.SubXForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
+-    
++
++        <!-- Legacy QueueManager uses this one; it was missing from the manifest before. -->
++        <service
++            android:name=".core.SubXForegroundService"
++            android:exported="false"
++            android:foregroundServiceType="dataSync" />
++
++        <!-- Pro pipeline service (ASR / translate / batch / burn-in). -->
++        <service
++            android:name=".service.SubXForegroundService"
++            android:exported="false"
++            android:foregroundServiceType="dataSync" />
++
+         <activity
+             android:name="com.subx.studio.ui.SubXStudioProActivity"
+             android:exported="true"
+diff --git a/app/src/main/java/com/subx/studio/core/AutoSaver.java b/app/src/main/java/com/subx/studio/core/AutoSaver.java
+index baa8701..20e860a 100644
+--- a/app/src/main/java/com/subx/studio/core/AutoSaver.java
++++ b/app/src/main/java/com/subx/studio/core/AutoSaver.java
+@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
+ 
+ public final class AutoSaver {
+     public static String saveSrt(Context ctx, String baseName, String content) throws Exception {
+-        String clean = baseName.replaceAll("\\.[^.]+$", "").replaceAll("[^a-zA-Z0-9._\\-\\u0E00-\\u0E7F]", "_");
++        String clean = baseName.replaceAll("\\.[^.]+$", "").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+         if (clean.isEmpty()) clean = "subtitle_" + System.currentTimeMillis();
+         String fileName = clean + ".srt";
+ 
+diff --git a/app/src/main/java/com/subx/studio/core/CheckpointStore.java b/app/src/main/java/com/subx/studio/core/CheckpointStore.java
+index ab04a16..1c65991 100644
+--- a/app/src/main/java/com/subx/studio/core/CheckpointStore.java
++++ b/app/src/main/java/com/subx/studio/core/CheckpointStore.java
+@@ -40,19 +40,42 @@ public class CheckpointStore {
+             JSONArray arr = new JSONArray();
+             for (SubtitleCue cue : cues) arr.put(cue.toJson());
+             root.put("cues", arr);
+-            try (FileOutputStream fos = new FileOutputStream(new File(checkpointDir, fingerprint + "_asr.json"))) {
++            // write to a temp file then rename, so a kill mid-write cannot leave corrupt JSON
++            File dest = new File(checkpointDir, safeName(fingerprint) + "_asr.json");
++            File tmp = new File(checkpointDir, safeName(fingerprint) + "_asr.json.tmp");
++            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                 fos.write(root.toString().getBytes(StandardCharsets.UTF_8));
++                fos.getFD().sync();
++            }
++            if (!tmp.renameTo(dest)) {
++                if (dest.exists()) dest.delete();
++                tmp.renameTo(dest);
+             }
+         } catch (Exception ignored) {}
+     }
+ 
++    /** Checkpoint keys come from file names / fingerprints: never let them contain path characters. */
++    private static String safeName(String key) {
++        return key == null ? "null" : key.replaceAll("[^A-Za-z0-9._-]", "_");
++    }
++
++    public void clearAsrCheckpoint(String fingerprint) {
++        File f = new File(checkpointDir, safeName(fingerprint) + "_asr.json");
++        if (f.exists()) f.delete();
++    }
++
+     public CheckpointData loadAsrCheckpoint(String fingerprint) {
+-        File file = new File(checkpointDir, fingerprint + "_asr.json");
++        File file = new File(checkpointDir, safeName(fingerprint) + "_asr.json");
+         if (!file.exists()) return null;
+         try (FileInputStream fis = new FileInputStream(file)) {
+             byte[] data = new byte[(int) file.length()];
+-            int read = fis.read(data);
+-            JSONObject root = new JSONObject(new String(data, 0, Math.max(0, read), StandardCharsets.UTF_8));
++            int off = 0;
++            while (off < data.length) {          // a single read() may return fewer bytes than asked
++                int r = fis.read(data, off, data.length - off);
++                if (r < 0) break;
++                off += r;
++            }
++            JSONObject root = new JSONObject(new String(data, 0, off, StandardCharsets.UTF_8));
+             JSONArray arr = root.optJSONArray("cues");
+             List<SubtitleCue> cues = new ArrayList<>();
+             if (arr != null) {
+@@ -78,8 +101,7 @@ public class CheckpointStore {
+     }
+ 
+     public static void clear(Context ctx, String key) {
+-        File f = new File(new File(ctx.getFilesDir(), "checkpoints"), key + "_asr.json");
+-        if (f.exists()) f.delete();
++        new CheckpointStore(ctx).clearAsrCheckpoint(key);
+     }
+ 
+     public static class CheckpointData {
+diff --git a/app/src/main/java/com/subx/studio/core/ProPrefs.java b/app/src/main/java/com/subx/studio/core/ProPrefs.java
+new file mode 100644
+index 0000000..8eef8cc
+--- /dev/null
++++ b/app/src/main/java/com/subx/studio/core/ProPrefs.java
+@@ -0,0 +1,75 @@
++package com.subx.studio.core;
++
++import android.content.SharedPreferences;
++
++import java.util.Arrays;
++import java.util.HashSet;
++import java.util.Set;
++
++/**
++ * Per-provider translation settings for the Pro UI (SharedPreferences "subx_pro_prefs").
++ *
++ * Before: ONE "model" key shared by every provider, defaulting to llama-3.3-70b-versatile, which
++ * Groq shut down for self-serve accounts on 2026-08-16, and which was also sent to Gemini
++ * when the user switched provider. Now each provider has its own model + a retired-model guard.
++ */
++public final class ProPrefs {
++    public static final String FILE = "subx_pro_prefs";
++
++    public static final String GROQ = "groq";
++    public static final String GEMINI = "gemini";
++    public static final String CUSTOM = "custom";
++
++    private static final String URL_GROQ = "https://api.groq.com/openai/v1/chat/completions";
++    private static final String URL_GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
++
++    /** Model ids that Groq has announced as retired; never send them, fall back to the default. */
++    private static final Set<String> RETIRED = new HashSet<>(Arrays.asList(
++            "llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b",
++            "qwen/qwen3.6-27b", "meta-llama/llama-4-scout-17b-16e-instruct"));
++
++    private ProPrefs() {}
++
++    public static String provider(SharedPreferences p) {
++        String v = p.getString("provider", GROQ);
++        return v == null || v.trim().isEmpty() ? GROQ : v.trim();
++    }
++
++    public static String defaultModel(String provider) {
++        if (GEMINI.equals(provider)) return "gemini-2.5-flash";
++        return "openai/gpt-oss-120b";   // Groq production model; also a sane default for "custom"
++    }
++
++    public static String model(SharedPreferences p, String provider) {
++        String v = p.getString("model_" + provider, "");
++        v = v == null ? "" : v.trim();
++        if (v.isEmpty() || RETIRED.contains(v)) return defaultModel(provider);
++        return v;
++    }
++
++    public static void setModel(SharedPreferences p, String provider, String model) {
++        p.edit().putString("model_" + provider, model == null ? "" : model.trim()).apply();
++    }
++
++    public static String customBaseUrl(SharedPreferences p) {
++        String v = p.getString("custom_base_url", "");
++        return v == null ? "" : v.trim();
++    }
++
++    public static void setCustomBaseUrl(SharedPreferences p, String url) {
++        p.edit().putString("custom_base_url", url == null ? "" : url.trim()).apply();
++    }
++
++    /** Full chat-completions endpoint for the provider. */
++    public static String endpoint(SharedPreferences p, String provider) {
++        if (GEMINI.equals(provider)) return URL_GEMINI;
++        if (CUSTOM.equals(provider)) {
++            String u = customBaseUrl(p);
++            if (!u.isEmpty()) {
++                while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
++                return u.endsWith("/chat/completions") ? u : u + "/chat/completions";
++            }
++        }
++        return URL_GROQ;
++    }
++}
+diff --git a/app/src/main/java/com/subx/studio/core/TextDecoding.java b/app/src/main/java/com/subx/studio/core/TextDecoding.java
+new file mode 100644
+index 0000000..9f59dc5
+--- /dev/null
++++ b/app/src/main/java/com/subx/studio/core/TextDecoding.java
+@@ -0,0 +1,52 @@
++package com.subx.studio.core;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.nio.ByteBuffer;
++import java.nio.charset.CharacterCodingException;
++import java.nio.charset.Charset;
++import java.nio.charset.CodingErrorAction;
++import java.nio.charset.StandardCharsets;
++
++/**
++ * Decodes subtitle files that are not always UTF-8: UTF-8/UTF-16 with BOM, plain UTF-8,
++ * and (fallback) Windows-874 / TIS-620, which older Thai .srt files use.
++ */
++public final class TextDecoding {
++    private TextDecoding() {}
++
++    public static byte[] readAll(InputStream in) throws IOException {
++        ByteArrayOutputStream bos = new ByteArrayOutputStream();
++        byte[] buf = new byte[8192];
++        int n;
++        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
++        return bos.toByteArray();
++    }
++
++    public static String decode(byte[] b) {
++        if (b == null || b.length == 0) return "";
++        if (b.length >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF)
++            return new String(b, 3, b.length - 3, StandardCharsets.UTF_8);
++        if (b.length >= 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE)
++            return new String(b, 2, b.length - 2, StandardCharsets.UTF_16LE);
++        if (b.length >= 2 && (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF)
++            return new String(b, 2, b.length - 2, StandardCharsets.UTF_16BE);
++        try {
++            return StandardCharsets.UTF_8.newDecoder()
++                    .onMalformedInput(CodingErrorAction.REPORT)
++                    .onUnmappableCharacter(CodingErrorAction.REPORT)
++                    .decode(ByteBuffer.wrap(b)).toString();
++        } catch (CharacterCodingException notUtf8) {
++            try {
++                return new String(b, Charset.forName("windows-874"));
++            } catch (Exception noCharset) {
++                return new String(b, StandardCharsets.ISO_8859_1);
++            }
++        }
++    }
++
++    public static String decode(InputStream in) throws IOException {
++        return decode(readAll(in));
++    }
++}
+diff --git a/app/src/main/java/com/subx/studio/export/CentralizedExportEngine.java b/app/src/main/java/com/subx/studio/export/CentralizedExportEngine.java
+index 76b820b..de2e49b 100644
+--- a/app/src/main/java/com/subx/studio/export/CentralizedExportEngine.java
++++ b/app/src/main/java/com/subx/studio/export/CentralizedExportEngine.java
+@@ -26,7 +26,7 @@ public class CentralizedExportEngine {
+         for (SubtitleCue c : cues) {
+             if (!c.hasValidTiming()) rep.errors.add("Cue #" + c.cueId + " มี timestamp ไม่ถูกต้อง");
+             if (prevEnd > c.startMs) rep.warnings.add("Cue #" + c.cueId + " ทับซ้อนกับ cue ก่อนหน้า");
+-            if ((mode == ContentMode.THAI || mode == ContentMode.BOTH) && c.translatedText.trim().isEmpty()) {
++            if ((mode == ContentMode.THAI || mode == ContentMode.BOTH) && (c.translatedText == null || c.translatedText.trim().isEmpty())) {
+                 rep.warnings.add("Cue #" + c.cueId + " ยังไม่มีคำแปลภาษาไทย");
+             }
+             prevEnd = c.endMs;
+@@ -58,11 +58,19 @@ public class CentralizedExportEngine {
+         return mediaDir;
+     }
+ 
++    /** Thai text when asked and available, otherwise the original (never an empty block). */
++    private static String pick(SubtitleCue c, boolean thai) {
++        String t = thai ? c.translatedText : c.originalText;
++        if (t == null || t.trim().isEmpty()) t = c.originalText;
++        return t == null ? "" : t.trim();
++    }
++
+     public static String toSrt(List<SubtitleCue> cues, boolean thai) {
+         StringBuilder sb = new StringBuilder();
+         int idx = 1;
+         for (SubtitleCue c : cues) {
+-            String txt = thai ? c.translatedText : c.originalText;
++            String txt = pick(c, thai);
++            if (txt.isEmpty()) continue;
+             sb.append(idx++).append("\n")
+               .append(fmtTime(c.startMs, ',')).append(" --> ").append(fmtTime(c.endMs, ',')).append("\n")
+               .append(txt).append("\n\n");
+@@ -73,7 +81,8 @@ public class CentralizedExportEngine {
+     public static String toVtt(List<SubtitleCue> cues, boolean thai) {
+         StringBuilder sb = new StringBuilder("WEBVTT\n\n");
+         for (SubtitleCue c : cues) {
+-            String txt = thai ? c.translatedText : c.originalText;
++            String txt = pick(c, thai);
++            if (txt.isEmpty()) continue;
+             sb.append(fmtTime(c.startMs, '.')).append(" --> ").append(fmtTime(c.endMs, '.')).append("\n")
+               .append(txt).append("\n\n");
+         }
+@@ -82,7 +91,7 @@ public class CentralizedExportEngine {
+ 
+     public static String toTxt(List<SubtitleCue> cues, boolean thai) {
+         StringBuilder sb = new StringBuilder();
+-        for (SubtitleCue c : cues) sb.append(thai ? c.translatedText : c.originalText).append("\n");
++        for (SubtitleCue c : cues) { String t = pick(c, thai); if (!t.isEmpty()) sb.append(t).append("\n"); }
+         return sb.toString();
+     }
+ 
+@@ -92,7 +101,8 @@ public class CentralizedExportEngine {
+     }
+ 
+     private static String sanitize(String name) {
+-        return name.replaceAll("[^a-zA-Z0-9._\\-ก-๙]", "_");
++        String s = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();   // keep Thai/Japanese/Chinese letters
++        return s.isEmpty() ? "subx_output" : s;
+     }
+ 
+     private static void writeText(File f, String content) throws Exception {
+diff --git a/app/src/main/java/com/subx/studio/export/SubtitleImporter.java b/app/src/main/java/com/subx/studio/export/SubtitleImporter.java
+index 11a1eda..0e3fa2a 100644
+--- a/app/src/main/java/com/subx/studio/export/SubtitleImporter.java
++++ b/app/src/main/java/com/subx/studio/export/SubtitleImporter.java
+@@ -10,13 +10,16 @@ import java.util.regex.*;
+ 
+ public class SubtitleImporter {
+     private static final Pattern TIME_PATTERN = Pattern.compile(
+-        "(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[,.](\\d{3})"
++        "(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})[,.](\\d{1,3})\\s*-->\\s*(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})[,.](\\d{1,3})"
+     );
+ 
+     public static List<SubtitleCue> importFromUri(Context context, Uri uri) throws Exception {
+         List<SubtitleCue> cues = new ArrayList<>();
+-        try (InputStream is = context.getContentResolver().openInputStream(uri);
+-             BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
++        InputStream is = context.getContentResolver().openInputStream(uri);
++        if (is == null) throw new IOException("เปิดไฟล์ซับไม่ได้");
++        final String text;
++        try { text = com.subx.studio.core.TextDecoding.decode(is); } finally { is.close(); }   // UTF-8/16 BOM, falls back to Windows-874 (Thai)
++        try (BufferedReader br = new BufferedReader(new StringReader(text))) {
+             String line;
+             long startMs = -1, endMs = -1;
+             StringBuilder textBuf = new StringBuilder();
+@@ -26,6 +29,8 @@ public class SubtitleImporter {
+                 if (line.equalsIgnoreCase("WEBVTT")) continue;
+                 Matcher m = TIME_PATTERN.matcher(line);
+                 if (m.find()) {
++                    // a file with no blank line between cues leaves the NEXT cue's index number at the end of this body
++                    stripTrailingIndexLine(textBuf);
+                     if (startMs >= 0 && textBuf.length() > 0)
+                         cues.add(new SubtitleCue(nextId++, startMs, endMs, textBuf.toString().trim(), ""));
+                     startMs = toMs(m.group(1), m.group(2), m.group(3), m.group(4));
+@@ -47,8 +52,18 @@ public class SubtitleImporter {
+         return cues;
+     }
+ 
++    private static void stripTrailingIndexLine(StringBuilder sb) {
++        int nl = sb.lastIndexOf("\n");
++        String last = (nl >= 0 ? sb.substring(nl + 1) : sb.toString()).trim();
++        if (!last.isEmpty() && last.length() <= 6 && last.matches("\\d+")) {
++            if (nl >= 0) sb.setLength(nl); else sb.setLength(0);
++        }
++    }
++
+     private static long toMs(String h, String m, String s, String ms) {
+         long hours = (h != null && !h.isEmpty()) ? Long.parseLong(h) : 0L;
+-        return ((hours * 3600L) + (Long.parseLong(m) * 60L) + Long.parseLong(s)) * 1000L + Long.parseLong(ms);
++        StringBuilder frac = new StringBuilder(ms);
++        while (frac.length() < 3) frac.append('0');      // "1,5" means 500 ms
++        return ((hours * 3600L) + (Long.parseLong(m) * 60L) + Long.parseLong(s)) * 1000L + Long.parseLong(frac.toString());
+     }
+ }
+diff --git a/app/src/main/java/com/subx/studio/model/SubXSession.java b/app/src/main/java/com/subx/studio/model/SubXSession.java
+index b216827..0ad884b 100644
+--- a/app/src/main/java/com/subx/studio/model/SubXSession.java
++++ b/app/src/main/java/com/subx/studio/model/SubXSession.java
+@@ -2,7 +2,7 @@ package com.subx.studio.model;
+ import java.util.ArrayList;
+ import java.util.List;
+ public final class SubXSession {
+-    public static final List<SubtitleCue> CUES = new ArrayList<>();
++    public static final List<SubtitleCue> CUES = new java.util.concurrent.CopyOnWriteArrayList<>();
+     public static String SOURCE_NAME = "subtitle";
+     private SubXSession() {}
+ }
+diff --git a/app/src/main/java/com/subx/studio/service/SubXForegroundService.java b/app/src/main/java/com/subx/studio/service/SubXForegroundService.java
+index 5e808c9..a468bf6 100644
+--- a/app/src/main/java/com/subx/studio/service/SubXForegroundService.java
++++ b/app/src/main/java/com/subx/studio/service/SubXForegroundService.java
+@@ -3,11 +3,14 @@ package com.subx.studio.service;
+ import android.app.*;
+ import android.content.*;
+ import android.content.pm.ServiceInfo;
++import android.net.Uri;
+ import android.os.*;
++import android.util.Log;
+ import androidx.core.app.NotificationCompat;
+ 
+ import com.subx.studio.core.CheckpointStore;
+ import com.subx.studio.core.JobDatabaseHelper;
++import com.subx.studio.core.ProPrefs;
+ import com.subx.studio.core.BatchQueueManager;
+ import com.subx.studio.export.CentralizedExportEngine;
+ import com.subx.studio.export.DownloadsSrtSaver;
+@@ -20,6 +23,7 @@ import com.subx.studio.translate.*;
+ import com.subx.studio.ui.StudioSessionStore;
+ import com.subx.studio.ui.SubXStudioProActivity;
+ 
++import java.io.File;
+ import java.util.*;
+ import java.util.concurrent.*;
+ import java.util.concurrent.atomic.AtomicBoolean;
+@@ -42,33 +46,120 @@ public class SubXForegroundService extends Service {
+ 
+     @Override
+     public int onStartCommand(Intent intent, int flags, int startId) {
+-        if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
+-        String action = intent.getAction();
++        String action = intent == null ? null : intent.getAction();
++
+         if (ACTION_CANCEL.equals(action)) {
++            // started with plain startService() (notification button / UI), so no startForeground() is needed
+             cancelled.set(true);
+-            publishState("IDLE", 0, "กำลังยกเลิกงาน...", false);
+-            stopForegroundCompat(); stopSelf();
++            if (isRunning.get()) {
++                publishState("IDLE", StudioSessionStore.get().progressPercent, "กำลังยกเลิกงาน...", true);
++                // the worker thread notices `cancelled`, saves its checkpoint and calls finishService()
++            } else {
++                stopForegroundCompat();
++                stopSelf();
++            }
+             return START_NOT_STICKY;
+         }
+-        if (isRunning.get()) return START_NOT_STICKY;
++
++        // Every other start comes from startForegroundService(): call startForeground() FIRST, always.
++        // Before, a second tap while a job was running (or an unknown action) returned early without
++        // it, which crashes the app with ForegroundServiceDidNotStartInTimeException.
++        String label = ACTION_START_TRANSLATE.equals(action) ? "กำลังเตรียมแปลซับภาษาไทย..."
++                : ACTION_START_BATCH.equals(action) ? "กำลังเริ่มรันคิวหลายไฟล์..."
++                : ACTION_START_BURNIN.equals(action) ? "กำลังเตรียมฝังซับลงวิดีโอ (Hardsub)..."
++                : "กำลังเตรียมถอดเสียง SenseVoice...";
++        startForegroundCompat(label, 0);
++
++        if (isRunning.get()) return START_NOT_STICKY;          // already busy: keep the current job
+ 
+         if (ACTION_START_ASR.equals(action)) {
+-            startForegroundCompat("กำลังเตรียมถอดเสียง SenseVoice...", 0);
+             runAsrJob();
+         } else if (ACTION_START_TRANSLATE.equals(action)) {
+-            startForegroundCompat("กำลังเตรียมแปลซับภาษาไทย...", 15);
+             runTranslateJob();
+         } else if (ACTION_START_BATCH.equals(action)) {
+-            startForegroundCompat("กำลังเริ่มรันคิวหลายไฟล์...", 0);
+             runBatchQueueJob();
+         } else if (ACTION_START_BURNIN.equals(action)) {
+-            boolean dual = intent.getBooleanExtra("dual_sub", false);
+-            startForegroundCompat("กำลังเตรียมฝังซับลงวิดีโอ (Hardsub)...", 0);
+-            runBurnInJob(dual);
++            runBurnInJob(intent.getBooleanExtra("dual_sub", false));
++        } else {
++            stopForegroundCompat();
++            stopSelf();
+         }
+         return START_NOT_STICKY;
+     }
+ 
++    @Override
++    public void onDestroy() {
++        cancelled.set(true);
++        executor.shutdownNow();
++        super.onDestroy();
++    }
++
++    /** Silero-VAD + SenseVoice engine, or null when model / silero_vad.onnx is missing (-> energy-VAD fallback). */
++    private SenseVoiceEngine createSileroEngine(String lang) {
++        try {
++            File model = SenseVoiceBridge.findModelFile(this, "model.int8.onnx");
++            File tokens = SenseVoiceBridge.findModelFile(this, "tokens.txt");
++            ModelManager mm = new ModelManager(this);
++            if (!model.exists() || !tokens.exists() || !mm.extractVadFromAssets()) return null;
++            int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
++            SenseVoiceEngine e = new SenseVoiceEngine();
++            e.init(this, model, tokens, mm.vadFile(), threads, lang);
++            return e;
++        } catch (Throwable t) {
++            Log.w("SubX", "Silero engine unavailable, using energy VAD: " + t);
++            return null;
++        }
++    }
++
++    private interface AsrTick { void onChunk(long endMs, long safeResumeMs, int cueCount); }
++
++    private static void addCue(List<SubtitleCue> out, long startMs, long endMs, String text) {
++        if (text == null || text.trim().isEmpty()) return;
++        out.add(new SubtitleCue(out.size() + 1, startMs, Math.max(endMs, startMs + 200), text.trim(), ""));
++    }
++
++    /**
++     * Shared ASR pipeline for single-file and batch jobs.
++     * Preferred path: Silero VAD (stateful across windows, copes with music/BGM) + SenseVoice.
++     * Fallback: the old fixed-threshold energy VAD (SmartSpeechSegmenter) + SenseVoiceBridge.
++     * `safeResumeMs` is where a later run may restart without losing speech that was still
++     * buffered inside the VAD when the checkpoint was written.
++     */
++    private void transcribeInto(Uri uri, int track, long resumeMs, List<SubtitleCue> generated,
++                                AsrBenchmarkMetrics metrics, AsrTick tick) throws Exception {
++        final SenseVoiceEngine silero = createSileroEngine("auto");
++        publishState("ASR", 5, silero != null ? "VAD: Silero (แม่นยำ)" : "VAD: Energy (สำรอง — ไม่พบ silero_vad.onnx)", true);
++        try {
++            StreamingAudioDecoder.decodeTo16kMonoStream(this, uri, track, resumeMs, cancelled, metrics,
++                (pcm, chunkStartMs) -> {
++                    long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
++                    long safe = endMs;
++                    if (silero != null) {
++                        for (SenseVoiceEngine.Segment seg : silero.feed(pcm)) {
++                            addCue(generated, seg.startMs + resumeMs, seg.endMs + resumeMs, seg.text);
++                        }
++                        safe = generated.isEmpty() ? resumeMs : Math.max(resumeMs, generated.get(generated.size() - 1).endMs);
++                    } else {
++                        List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
++                        for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
++                            if (cancelled.get()) break;
++                            SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
++                                getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
++                            if (cue != null) generated.add(cue);
++                        }
++                    }
++                    tick.onChunk(endMs, safe, generated.size());
++                });
++            if (silero != null && !cancelled.get()) {
++                for (SenseVoiceEngine.Segment seg : silero.finish()) {
++                    addCue(generated, seg.startMs + resumeMs, seg.endMs + resumeMs, seg.text);
++                }
++            }
++        } finally {
++            if (silero != null) { try { silero.close(); } catch (Throwable ignored) {} }
++        }
++    }
++
+     private void runAsrJob() {
+         cancelled.set(false); isRunning.set(true);
+         executor.execute(() -> {
+@@ -78,7 +169,7 @@ public class SubXForegroundService extends Service {
+             CheckpointStore cpStore = new CheckpointStore(this);
+             if (s.selectedMediaUri == null) { publishState("IDLE", 0, "ไม่พบไฟล์สื่อ", false); finishService(wl); return; }
+ 
+-            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8-vad");
++            String fp = CheckpointStore.computeFingerprint(s.selectedMediaUri.toString(), s.fileSizeBytes, s.selectedTrackIndex, "sensevoice-int8-silero-v2");
+             CheckpointStore.CheckpointData prev = cpStore.loadAsrCheckpoint(fp);
+             long resumeMs = (prev != null && prev.lastProcessedMs > 0) ? prev.lastProcessedMs : 0L;
+ 
+@@ -94,22 +185,15 @@ public class SubXForegroundService extends Service {
+             List<SubtitleCue> generated = (prev != null && prev.cues != null) ? new ArrayList<>(prev.cues) : new ArrayList<>();
+ 
+             try {
+-                StreamingAudioDecoder.decodeTo16kMonoStream(this, s.selectedMediaUri, s.selectedTrackIndex, resumeMs, cancelled, metrics,
+-                    (pcm, chunkStartMs) -> {
+-                        List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
+-                        long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
+-                        for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
+-                            if (cancelled.get()) break;
+-                            SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
+-                                getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
+-                            if (cue != null) generated.add(cue);
+-                        }
+-                        cpStore.saveAsrCheckpoint(fp, endMs, generated);
++                transcribeInto(s.selectedMediaUri, s.selectedTrackIndex, resumeMs, generated, metrics,
++                    (endMs, safeResumeMs, cueCount) -> {
++                        cpStore.saveAsrCheckpoint(fp, safeResumeMs, generated);
+                         int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
+                         task.status = TaskStatus.ASR_RUNNING; task.progressPercent = pct;
+                         db.upsertJob(task);
+-                        publishState("ASR", pct, "SenseVoice+VAD: ช่วง " + (endMs / 1000) + " วิ (" + generated.size() + " cues)", true);
++                        publishState("ASR", pct, "SenseVoice+VAD: ช่วง " + (endMs / 1000) + " วิ (" + cueCount + " cues)", true);
+                     });
++                if (!cancelled.get()) cpStore.clearAsrCheckpoint(fp);   // finished: don't resume/replay a stale checkpoint next time
+ 
+                 metrics.endToEndTimeMs = System.currentTimeMillis() - tStart;
+                 s.pushUndoSnapshot();
+@@ -137,20 +221,21 @@ public class SubXForegroundService extends Service {
+             StudioSessionStore s = StudioSessionStore.get();
+             JobDatabaseHelper db = new JobDatabaseHelper(this);
+             try {
+-                SharedPreferences prefs = getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
+-                String provider = prefs.getString("provider", "groq");
++                SharedPreferences prefs = getSharedPreferences(ProPrefs.FILE, Context.MODE_PRIVATE);
++                String provider = ProPrefs.provider(prefs);
+                 String apiKey = new SecureKeyStore(this).getActiveKey(provider);
+                 if (apiKey.isEmpty()) { publishState("IDLE", 0, "กรุณาใส่ API Key ในแท็บ Settings ก่อน", false); return; }
+ 
+                 publishState("TRANSLATE", 35, "กำลังแปลซับภาษาไทย + เกลาภาษาธรรมชาติ...", true);
+                 SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(this).compileForTranslation("Global", 4000);
+                 TranslationEngine.Config cfg = new TranslationEngine.Config();
+-                cfg.baseUrl = "gemini".equals(provider)
+-                    ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+-                    : "https://api.groq.com/openai/v1/chat/completions";
++                cfg.baseUrl = ProPrefs.endpoint(prefs, provider);
+                 cfg.apiKey = apiKey;
+-                cfg.model = prefs.getString("model", "llama-3.3-70b-versatile");
++                cfg.model = ProPrefs.model(prefs, provider);
+                 cfg.systemPrompt = mem.prompt;
++                cfg.cancelled = cancelled;
++                cfg.progress = (done, total) -> publishState("TRANSLATE", 35 + (int) (60L * done / Math.max(1, total)),
++                        "แปลแล้ว " + done + "/" + total + " บรรทัด", true);
+ 
+                 s.pushUndoSnapshot();
+                 TranslationEngine.TranslationResult res = new TranslationEngine().translateCues(s.cues, cfg);
+@@ -189,46 +274,47 @@ public class SubXForegroundService extends Service {
+                     AsrBenchmarkMetrics metrics = new AsrBenchmarkMetrics();
+                     List<SubtitleCue> generated = new ArrayList<>();
+                     try {
+-                        StreamingAudioDecoder.decodeTo16kMonoStream(this, entry.uri, 0, 0L, cancelled, metrics,
+-                            (pcm, chunkStartMs) -> {
+-                                List<SmartSpeechSegmenter.SpeechSegment> segs = SmartSpeechSegmenter.segment(pcm, chunkStartMs);
+-                                long endMs = chunkStartMs + (pcm.length * 1000L) / StreamingAudioDecoder.TARGET_SAMPLE_RATE;
+-                                for (SmartSpeechSegmenter.SpeechSegment seg : segs) {
+-                                    if (cancelled.get()) break;
+-                                    SubtitleCue cue = SenseVoiceBridge.transcribeChunk(
+-                                        getApplicationContext(), seg.pcm, seg.startMs, generated.size() + 1, 4, "auto", metrics);
+-                                    if (cue != null) generated.add(cue);
+-                                }
++                        transcribeInto(entry.uri, 0, 0L, generated, metrics,
++                            (endMs, safeResumeMs, cueCount) -> {
+                                 int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
+-                                publishState("ASR", pct, "คิว #" + currentQueueIdx + " (" + entry.displayName + "): " + generated.size() + " cues", true);
++                                publishState("ASR", pct, "คิว #" + currentQueueIdx + " (" + entry.displayName + "): " + cueCount + " cues", true);
+                             });
++                        if (cancelled.get()) {
++                            // Before: the half-finished list was still translated and written to Downloads as if complete.
++                            entry.status = "PENDING";
++                            break;
++                        }
+                         s.cues.clear();
+                         s.cues.addAll(generated);
+-                        SharedPreferences bPrefs = getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
++                        SharedPreferences bPrefs = getSharedPreferences(ProPrefs.FILE, Context.MODE_PRIVATE);
+                         boolean autoTr = bPrefs.getBoolean("batch_auto_translate", true);
+                         boolean useTranslated = false;
+                         if (autoTr && !generated.isEmpty() && !cancelled.get()) {
+-                            String provider = bPrefs.getString("provider", "groq");
++                            String provider = ProPrefs.provider(bPrefs);
+                             String apiKey = new SecureKeyStore(this).getActiveKey(provider);
+                             if (apiKey != null && !apiKey.isEmpty()) {
+                                 try {
+                                     publishState("TRANSLATE", 96, "คิว #" + currentQueueIdx + " กำลังแปลไทย + เกลาภาษา...", true);
+                                     SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(this).compileForTranslation("Global", 4000);
+                                     TranslationEngine.Config cfg = new TranslationEngine.Config();
+-                                    cfg.baseUrl = "gemini".equals(provider)
+-                                        ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+-                                        : "https://api.groq.com/openai/v1/chat/completions";
++                                    cfg.baseUrl = ProPrefs.endpoint(bPrefs, provider);
+                                     cfg.apiKey = apiKey;
+-                                    cfg.model = bPrefs.getString("model", "llama-3.3-70b-versatile");
++                                    cfg.model = ProPrefs.model(bPrefs, provider);
+                                     cfg.systemPrompt = mem.prompt;
+-                                    new TranslationEngine().translateCues(generated, cfg);
++                                    cfg.cancelled = cancelled;
++                                    TranslationEngine.TranslationResult trRes = new TranslationEngine().translateCues(generated, cfg);
+                                     ThaiNaturalizerBridge.polishAll(generated);
+                                     useTranslated = true;
++                                    if (trRes.isPartialWarning()) {
++                                        db.appendLog("batch_" + processed, entry.displayName, "BATCH_TR", "WARN",
++                                            "แปลตกหล่น " + trRes.missingCount + " บรรทัด (ใช้ต้นฉบับแทนบรรทัดนั้น)", "");
++                                    }
+                                 } catch (Exception trEx) {
+                                     db.appendLog("batch_" + processed, entry.displayName, "BATCH_TR", "WARN", "แปลไม่สำเร็จ บันทึกซับต้นฉบับแทน", trEx.toString());
+                                 }
+                             }
+                         }
++                        if (cancelled.get()) { entry.status = "PENDING"; break; }
+                         String srt = CentralizedExportEngine.buildSrt(generated, useTranslated);
+                         String safeName = DownloadsSrtSaver.saveSrtToDownloads(getApplicationContext(), entry.displayName, srt);
+                         entry.status = cancelled.get() ? "PENDING" : "DONE";
+@@ -305,7 +391,7 @@ public class SubXForegroundService extends Service {
+             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+             if (pm != null) {
+                 PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SubXStudio:PipelineLock");
+-                wl.acquire(60 * 60 * 1000L);
++                wl.acquire(6 * 60 * 60 * 1000L);   // released in finishService(); 60 min used to expire mid-job on long videos
+                 return wl;
+             }
+         } catch (Exception ignored) {}
+diff --git a/app/src/main/java/com/subx/studio/transcribe/SenseVoiceBridge.java b/app/src/main/java/com/subx/studio/transcribe/SenseVoiceBridge.java
+index 34c98f9..ba01da7 100644
+--- a/app/src/main/java/com/subx/studio/transcribe/SenseVoiceBridge.java
++++ b/app/src/main/java/com/subx/studio/transcribe/SenseVoiceBridge.java
+@@ -51,7 +51,7 @@ public class SenseVoiceBridge {
+     public static boolean isModelReady(Context context) {
+         File model = findModelFile(context, "model.int8.onnx");
+         File tokens = findModelFile(context, "tokens.txt");
+-        return model.exists() && model.length() > 10 * 1024 * 1024 && tokens.exists() && tokens.length() > 1024;
++        return model.exists() && model.length() > 100L * 1024 * 1024 && tokens.exists() && tokens.length() > 1024;
+     }
+ 
+     public static void downloadModels(Context context, DownloadProgress listener) throws Exception {
+@@ -70,12 +70,14 @@ public class SenseVoiceBridge {
+         conn.setInstanceFollowRedirects(true);
+         conn.setConnectTimeout(30_000);
+         conn.setReadTimeout(60_000);
++        long readSum = 0;
++        long total = 0;
++        try {
+         int code = conn.getResponseCode();
+         if (code < 200 || code >= 300) throw new IllegalStateException("Download HTTP " + code);
+-        long total = conn.getContentLengthLong();
++        total = conn.getContentLengthLong();
+         try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+             byte[] buf = new byte[16384];
+-            long readSum = 0;
+             int n, lastPct = -1;
+             while ((n = is.read(buf)) > 0) {
+                 fos.write(buf, 0, n);
+@@ -89,6 +91,16 @@ public class SenseVoiceBridge {
+                 }
+             }
+         }
++        } catch (Exception e) {
++            tmp.delete();
++            throw e;
++        } finally {
++            conn.disconnect();
++        }
++        if (total > 0 && readSum != total) {
++            tmp.delete();
++            throw new IllegalStateException("ดาวน์โหลดไม่ครบ (" + readSum + "/" + total + " ไบต์) กรุณาลองใหม่");
++        }
+         if (dest.exists()) dest.delete();
+         if (!tmp.renameTo(dest)) throw new IllegalStateException("ไม่สามารถบันทึกไฟล์ " + dest.getName());
+     }
+@@ -140,8 +152,9 @@ public class SenseVoiceBridge {
+         long t0 = System.currentTimeMillis();
+         long durMs = (pcm16kMono.length * 1000L) / 16000L;
+         if (!isModelReady(context)) {
+-            return new SubtitleCue(cueId, chunkStartMs, chunkStartMs + durMs,
+-                "[ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice — ไปที่แท็บ Settings เพื่อกดดาวน์โหลด]", "");
++            // Used to return a fake cue containing this warning text, which was then translated
++            // and written into the user's .srt file. Fail loudly instead.
++            throw new IllegalStateException("ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice — ไปที่แท็บ Settings เพื่อกดดาวน์โหลด");
+         }
+         OfflineRecognizer recognizer = getOrCreate(context, numThreads, language);
+         OfflineStream stream = recognizer.createStream();
+diff --git a/app/src/main/java/com/subx/studio/transcribe/StreamResampler.java b/app/src/main/java/com/subx/studio/transcribe/StreamResampler.java
+new file mode 100644
+index 0000000..9e90374
+--- /dev/null
++++ b/app/src/main/java/com/subx/studio/transcribe/StreamResampler.java
+@@ -0,0 +1,67 @@
++package com.subx.studio.transcribe;
++
++import java.util.Arrays;
++
++/**
++ * Streaming mono resampler (area-averaging / box filter) that KEEPS its phase between calls.
++ *
++ * Why: the old per-buffer resample() floored the output length of every decoder buffer
++ * (e.g. 1024 samples @44.1 kHz -> 371.5 -> 371), so ~0.14 % of the audio was dropped every
++ * buffer. Subtitle times are computed from the number of 16 kHz samples, so they drifted
++ * EARLY by ~5 s after one hour of 44.1 kHz audio (~3.6 s for 48 kHz). Carrying the
++ * fractional position across buffers makes the output length exact to +-1 sample.
++ * Averaging also gives basic anti-aliasing when downsampling (44.1/48 kHz -> 16 kHz).
++ */
++public final class StreamResampler {
++    private final double step;          // source samples per output sample
++    private final boolean bypass;
++    private float[] buf = new float[4096];
++    private int len = 0;                // valid samples in buf
++    private double pos = 0.0;           // next output position, relative to buf[0]
++
++    public StreamResampler(int srcRate, int dstRate) {
++        if (srcRate <= 0 || dstRate <= 0) throw new IllegalArgumentException("bad sample rate");
++        this.step = (double) srcRate / dstRate;
++        this.bypass = srcRate == dstRate;
++    }
++
++    /** Feed more source samples, get all output samples that are now complete. */
++    public float[] push(float[] in) {
++        if (in == null || in.length == 0) return new float[0];
++        if (bypass) return in;
++
++        if (len + in.length > buf.length) {
++            buf = Arrays.copyOf(buf, Math.max(buf.length * 2, len + in.length));
++        }
++        System.arraycopy(in, 0, buf, len, in.length);
++        len += in.length;
++
++        int maxOut = (int) Math.max(0, Math.floor((len - pos) / step)) + 1;
++        float[] out = new float[maxOut];
++        int n = 0;
++        while (true) {
++            double end = pos + step;
++            if (end > len) break;                       // need more input
++            int i0 = (int) Math.floor(pos);
++            int i1 = (int) Math.ceil(end);
++            double acc = 0.0;
++            for (int i = i0; i < i1; i++) {
++                double lo = Math.max(i, pos);
++                double hi = Math.min(i + 1, end);
++                acc += buf[i] * (hi - lo);
++            }
++            if (n == out.length) out = Arrays.copyOf(out, n * 2 + 1);
++            out[n++] = (float) (acc / step);
++            pos = end;
++        }
++
++        // drop fully consumed source samples, keep the fractional phase
++        int drop = (int) Math.floor(pos);
++        if (drop > 0) {
++            System.arraycopy(buf, drop, buf, 0, len - drop);
++            len -= drop;
++            pos -= drop;
++        }
++        return n == out.length ? out : Arrays.copyOf(out, n);
++    }
++}
+diff --git a/app/src/main/java/com/subx/studio/transcribe/StreamingAudioDecoder.java b/app/src/main/java/com/subx/studio/transcribe/StreamingAudioDecoder.java
+index 3722479..a6c3d88 100644
+--- a/app/src/main/java/com/subx/studio/transcribe/StreamingAudioDecoder.java
++++ b/app/src/main/java/com/subx/studio/transcribe/StreamingAudioDecoder.java
+@@ -1,6 +1,7 @@
+ package com.subx.studio.transcribe;
+ 
+ import android.content.Context;
++import android.media.AudioFormat;
+ import android.media.MediaCodec;
+ import android.media.MediaExtractor;
+ import android.media.MediaFormat;
+@@ -75,12 +76,20 @@ public class StreamingAudioDecoder {
+             int winPos = 0;
+             long winStartMs = startFromMs;
+ 
++            // The decoder's OUTPUT format can differ from the container's track format
++            // (HE-AAC/SBR doubles the rate, some decoders output float PCM or other channel
++            // counts), so follow INFO_OUTPUT_FORMAT_CHANGED instead of trusting the input format.
++            int outRate = srcRate;
++            int outCh = Math.max(1, srcCh);
++            boolean outFloat = false;
++            StreamResampler resampler = new StreamResampler(outRate, TARGET_SAMPLE_RATE);
++
+             while (!outDone && !cancelled.get()) {
+                 if (!inDone) {
+                     int inIdx = codec.dequeueInputBuffer(10_000);
+                     if (inIdx >= 0) {
+                         ByteBuffer inBuf = codec.getInputBuffer(inIdx);
+-                        int sz = ex.readSampleData(inBuf, 0);
++                        int sz = inBuf == null ? -1 : ex.readSampleData(inBuf, 0);
+                         if (sz < 0) {
+                             codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                             inDone = true;
+@@ -91,20 +100,34 @@ public class StreamingAudioDecoder {
+                     }
+                 }
+                 int outIdx = codec.dequeueOutputBuffer(info, 10_000);
++                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
++                    MediaFormat of = codec.getOutputFormat();
++                    int nr = of.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? of.getInteger(MediaFormat.KEY_SAMPLE_RATE) : outRate;
++                    int nc = of.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : outCh;
++                    outFloat = of.containsKey(MediaFormat.KEY_PCM_ENCODING)
++                            && of.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT;
++                    if (nr > 0 && nr != outRate) {
++                        outRate = nr;
++                        resampler = new StreamResampler(outRate, TARGET_SAMPLE_RATE);
++                    }
++                    outCh = Math.max(1, nc);
++                    continue;
++                }
+                 if (outIdx >= 0) {
+                     ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
+                     if (outBuf != null && info.size > 0) {
+                         outBuf.position(info.offset);
+                         outBuf.limit(info.offset + info.size);
+                         outBuf.order(ByteOrder.LITTLE_ENDIAN);
+-                        int frames = (info.size / 2) / Math.max(1, srcCh);
++                        int bytesPerSample = outFloat ? 4 : 2;
++                        int frames = info.size / (bytesPerSample * outCh);
+                         float[] mono = new float[frames];
+                         for (int f = 0; f < frames; f++) {
+                             float s = 0f;
+-                            for (int c = 0; c < srcCh; c++) s += outBuf.getShort() / 32768.0f;
+-                            mono[f] = s / srcCh;
++                            for (int c = 0; c < outCh; c++) s += outFloat ? outBuf.getFloat() : outBuf.getShort() / 32768.0f;
++                            mono[f] = s / outCh;
+                         }
+-                        float[] resampled = resample(mono, srcRate, TARGET_SAMPLE_RATE);
++                        float[] resampled = resampler.push(mono);
+                         int off = 0;
+                         while (off < resampled.length && !cancelled.get()) {
+                             int cp = Math.min(winSamples - winPos, resampled.length - off);
+@@ -132,20 +155,4 @@ public class StreamingAudioDecoder {
+             ex.release();
+         }
+     }
+-
+-    private static float[] resample(float[] in, int sr, int dr) {
+-        if (sr == dr || in.length == 0) return in;
+-        int outLen = (int) Math.max(1, ((long) in.length * dr) / sr);
+-        float[] out = new float[outLen];
+-        double ratio = (double) sr / dr;
+-        for (int i = 0; i < outLen; i++) {
+-            double pos = i * ratio;
+-            int idx = (int) pos;
+-            double frac = pos - idx;
+-            float s0 = in[Math.min(idx, in.length - 1)];
+-            float s1 = in[Math.min(idx + 1, in.length - 1)];
+-            out[i] = (float) (s0 + (s1 - s0) * frac);
+-        }
+-        return out;
+-    }
+ }
+diff --git a/app/src/main/java/com/subx/studio/translate/TranslationEngine.java b/app/src/main/java/com/subx/studio/translate/TranslationEngine.java
+index a8f485e..3e99267 100644
+--- a/app/src/main/java/com/subx/studio/translate/TranslationEngine.java
++++ b/app/src/main/java/com/subx/studio/translate/TranslationEngine.java
+@@ -8,13 +8,32 @@ import java.net.HttpURLConnection;
+ import java.net.URL;
+ import java.nio.charset.StandardCharsets;
+ import java.util.*;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
+ 
++/**
++ * Batch subtitle translation through any OpenAI-compatible /chat/completions endpoint.
++ *
++ * Changes vs. the first version:
++ *  - network timeouts (before: none -> one stalled socket froze the whole queue forever)
++ *  - retry with exponential back-off on 429 / 5xx / IO errors (honours Retry-After)
++ *  - each batch uses LOCAL ids 1..n (before: cueId, which is 0 or duplicated after edits/imports,
++ *    so translations could land on the wrong cue)
++ *  - strips <think> blocks / code fences, falls back to "[n] text" lines when the model ignores JSON
++ *  - one re-ask for the lines the model skipped
++ *  - cancellation + progress callbacks
++ */
+ public class TranslationEngine {
++    public interface Progress { void onProgress(int doneCues, int totalCues); }
++
+     public static class Config {
+         public String baseUrl, apiKey, model;
+         public String sourceLang = "auto", targetLang = "Thai";
+         public String systemPrompt = "";
+-        public int batchSize = 20;
++        public int batchSize = 15;
++        public AtomicBoolean cancelled;   // optional
++        public Progress progress;         // optional
+     }
+ 
+     public static class TranslationResult {
+@@ -23,14 +42,41 @@ public class TranslationEngine {
+         public boolean isPartialWarning() { return missingCount > 0; }
+     }
+ 
+-    /** แปลแบบ Batch และตรวจสอบ Mapping ด้วย Cue ID เพื่อไม่ให้ข้อความสลับลำดับ */
++    private static final Pattern THINK_RE = Pattern.compile("<think>[\\s\\S]*?</think>", Pattern.CASE_INSENSITIVE);
++    private static final Pattern LINE_RE = Pattern.compile("^\\s*\\[?(\\d+)\\]?[\\.:)\\-]?\\s+(.+)$");
++    private static final int MAX_ATTEMPTS = 4;
++
+     public TranslationResult translateCues(List<SubtitleCue> cues, Config cfg) throws Exception {
+         TranslationResult res = new TranslationResult();
+-        for (int i = 0; i < cues.size(); i += cfg.batchSize) {
+-            List<SubtitleCue> batch = cues.subList(i, Math.min(i + cfg.batchSize, cues.size()));
+-            Map<Integer, String> mapped = callLlmBatch(batch, cfg);
+-            for (SubtitleCue cue : batch) {
+-                String tr = mapped.get(cue.cueId);
++        int total = cues.size();
++        int batchSize = Math.max(5, Math.min(30, cfg.batchSize));
++        boolean[] useEffort = { cfg.model != null && cfg.model.startsWith("openai/gpt-oss") };
++
++        for (int i = 0; i < total; i += batchSize) {
++            if (cfg.cancelled != null && cfg.cancelled.get()) throw new InterruptedException("ยกเลิกแล้ว");
++            List<SubtitleCue> batch = new ArrayList<>(cues.subList(i, Math.min(i + batchSize, total)));
++
++            // cues without source text have nothing to translate
++            List<SubtitleCue> todo = new ArrayList<>();
++            for (SubtitleCue c : batch) if (c.originalText != null && !c.originalText.trim().isEmpty()) todo.add(c);
++
++            Map<Integer, String> mapped = todo.isEmpty() ? new HashMap<>() : callLlmBatch(todo, cfg, useEffort);
++
++            // re-ask once for whatever the model skipped
++            List<SubtitleCue> missing = new ArrayList<>();
++            for (int k = 0; k < todo.size(); k++) {
++                String tr = mapped.get(k + 1);
++                if (tr == null || tr.trim().isEmpty()) missing.add(todo.get(k));
++            }
++            Map<Integer, String> second = missing.isEmpty() ? new HashMap<>() : callLlmBatch(missing, cfg, useEffort);
++
++            for (int k = 0; k < todo.size(); k++) {
++                SubtitleCue cue = todo.get(k);
++                String tr = mapped.get(k + 1);
++                if (tr == null || tr.trim().isEmpty()) {
++                    int mi = missing.indexOf(cue);
++                    tr = mi >= 0 ? second.get(mi + 1) : null;
++                }
+                 if (tr != null && !tr.trim().isEmpty()) {
+                     cue.translatedText = tr.trim();
+                     res.translatedCount++;
+@@ -38,57 +84,147 @@ public class TranslationEngine {
+                     res.missingCount++;
+                 }
+             }
++            if (cfg.progress != null) cfg.progress.onProgress(Math.min(total, i + batch.size()), total);
+         }
+         return res;
+     }
+ 
+-    private Map<Integer, String> callLlmBatch(List<SubtitleCue> batch, Config cfg) throws Exception {
++    private Map<Integer, String> callLlmBatch(List<SubtitleCue> batch, Config cfg, boolean[] useEffort) throws Exception {
+         JSONArray inputArr = new JSONArray();
+-        for (SubtitleCue c : batch) {
++        for (int k = 0; k < batch.size(); k++) {
+             JSONObject o = new JSONObject();
+-            o.put("id", c.cueId);
+-            o.put("text", c.originalText);
++            o.put("id", k + 1);                                   // local id, not cueId
++            o.put("text", batch.get(k).originalText.replace("\n", " ").trim());
+             inputArr.put(o);
+         }
+-
+-        JSONObject payload = new JSONObject();
+-        payload.put("model", cfg.model);
+-        JSONArray msgs = new JSONArray();
+         String sys = "Translate subtitles from " + cfg.sourceLang + " to " + cfg.targetLang
+-            + ". Return ONLY a JSON array of objects [{\"id\": <cueId>, \"text\": \"<translated>\"}]. Preserve exact IDs.\n"
+-            + (cfg.systemPrompt != null ? cfg.systemPrompt : "");
+-        msgs.put(new JSONObject().put("role", "system").put("content", sys));
+-        msgs.put(new JSONObject().put("role", "user").put("content", inputArr.toString()));
+-        payload.put("messages", msgs);
+-
+-        HttpURLConnection conn = (HttpURLConnection) new URL(cfg.baseUrl).openConnection();
+-        conn.setRequestMethod("POST");
+-        conn.setDoOutput(true);
+-        conn.setRequestProperty("Content-Type", "application/json");
+-        conn.setRequestProperty("Authorization", "Bearer " + cfg.apiKey);
+-        try (OutputStream os = conn.getOutputStream()) {
+-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+-        }
++                + ". Return ONLY a JSON array of objects [{\"id\": <id>, \"text\": \"<translated>\"}] with exactly one"
++                + " object per input id, same ids, no merging or skipping, no notes, no markdown.\n"
++                + (cfg.systemPrompt != null ? cfg.systemPrompt : "");
+ 
+-        int code = conn.getResponseCode();
+-        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+-        byte[] buf = new byte[4096]; int n;
+-        while (is != null && (n = is.read(buf)) > 0) bos.write(buf, 0, n);
+-        String body = bos.toString(StandardCharsets.UTF_8.name());
+-        if (code < 200 || code >= 300) throw new IllegalStateException("Translation HTTP " + code);
++        Exception last = null;
++        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
++            if (cfg.cancelled != null && cfg.cancelled.get()) throw new InterruptedException("ยกเลิกแล้ว");
++            HttpURLConnection conn = null;
++            try {
++                JSONObject payload = new JSONObject();
++                payload.put("model", cfg.model);
++                payload.put("temperature", 0.2);
++                if (useEffort[0]) payload.put("reasoning_effort", "low");   // gpt-oss: reasoning tokens otherwise eat the output budget
++                JSONArray msgs = new JSONArray();
++                msgs.put(new JSONObject().put("role", "system").put("content", sys));
++                msgs.put(new JSONObject().put("role", "user").put("content", inputArr.toString()));
++                payload.put("messages", msgs);
++
++                conn = (HttpURLConnection) new URL(cfg.baseUrl).openConnection();
++                conn.setRequestMethod("POST");
++                conn.setConnectTimeout(15_000);
++                conn.setReadTimeout(90_000);
++                conn.setDoOutput(true);
++                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
++                conn.setRequestProperty("Authorization", "Bearer " + cfg.apiKey);
++                try (OutputStream os = conn.getOutputStream()) {
++                    os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
++                }
+ 
++                int code = conn.getResponseCode();
++                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
++                String body = readAll(is);
++
++                if (code >= 200 && code < 300) {
++                    JSONObject root = new JSONObject(body);
++                    String content = root.getJSONArray("choices").getJSONObject(0)
++                            .getJSONObject("message").optString("content", "");
++                    return parseReply(content, batch.size());
++                }
++
++                String msg = "HTTP " + code + ": " + (body.length() > 200 ? body.substring(0, 200) + "..." : body);
++                if (code == 400 && useEffort[0]) {          // endpoint rejected reasoning_effort -> retry without it
++                    useEffort[0] = false;
++                    last = new IllegalStateException(msg);
++                    continue;
++                }
++                if (code == 404) throw new IllegalStateException(msg + "  (ชื่อโมเดล/URL ไม่ถูกต้อง หรือโมเดลถูกยกเลิกแล้ว — ตรวจใน Settings)");
++                if (code == 401 || code == 403) throw new IllegalStateException(msg + "  (API Key ไม่ถูกต้องหรือไม่มีสิทธิ์)");
++                if (code != 429 && code < 500) throw new IllegalStateException(msg);
++
++                last = new IllegalStateException(msg);
++                long wait = retryAfterMs(conn, attempt);
++                sleep(wait, cfg);
++            } catch (InterruptedException ie) {
++                throw ie;
++            } catch (IllegalStateException fatal) {
++                throw fatal;
++            } catch (IOException io) {
++                last = io;
++                sleep(1500L << attempt, cfg);
++            } finally {
++                if (conn != null) conn.disconnect();
++            }
++        }
++        throw last != null ? last : new IllegalStateException("แปลไม่สำเร็จ");
++    }
++
++    /** id (1..n) -> translated text. */
++    static Map<Integer, String> parseReply(String content, int expected) {
+         Map<Integer, String> out = new HashMap<>();
+-        JSONObject root = new JSONObject(body);
+-        String content = root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim();
+-        int s = content.indexOf('['), e = content.lastIndexOf(']');
++        if (content == null) return out;
++        String c = THINK_RE.matcher(content).replaceAll("");
++        int endThink = c.toLowerCase(Locale.ROOT).lastIndexOf("</think>");
++        if (endThink >= 0) c = c.substring(endThink + 8);
++        c = c.trim();
++
++        int s = c.indexOf('['), e = c.lastIndexOf(']');
+         if (s >= 0 && e > s) {
+-            JSONArray arr = new JSONArray(content.substring(s, e + 1));
+-            for (int i = 0; i < arr.length(); i++) {
+-                JSONObject item = arr.getJSONObject(i);
+-                out.put(item.getInt("id"), item.optString("text", ""));
++            try {
++                JSONArray arr = new JSONArray(c.substring(s, e + 1));
++                for (int i = 0; i < arr.length(); i++) {
++                    JSONObject item = arr.optJSONObject(i);
++                    if (item == null) continue;
++                    int id = -1;
++                    Object rawId = item.opt("id");                  // number or numeric string ("2")
++                    if (rawId instanceof Number) id = ((Number) rawId).intValue();
++                    else if (rawId != null) { try { id = Integer.parseInt(rawId.toString().trim()); } catch (NumberFormatException ignored) { } }
++                    String text = item.optString("text", "");
++                    if (id >= 1 && id <= expected && !text.trim().isEmpty()) out.put(id, text);
++                }
++            } catch (Exception ignored) { /* fall through to line parser */ }
++        }
++        if (out.size() < expected) {                       // model answered in "[1] text" lines instead of JSON
++            for (String line : c.split("\\r?\\n")) {
++                Matcher m = LINE_RE.matcher(line);
++                if (m.find()) {
++                    int id = Integer.parseInt(m.group(1));
++                    if (id >= 1 && id <= expected && !out.containsKey(id)) out.put(id, m.group(2).trim());
++                }
+             }
+         }
+         return out;
+     }
++
++    private static long retryAfterMs(HttpURLConnection conn, int attempt) {
++        try {
++            String ra = conn.getHeaderField("Retry-After");
++            if (ra != null) return Math.min(30_000L, Math.max(500L, (long) (Double.parseDouble(ra.trim()) * 1000)));
++        } catch (Exception ignored) {}
++        return Math.min(20_000L, 1500L << attempt);
++    }
++
++    private static void sleep(long ms, Config cfg) throws InterruptedException {
++        long end = System.currentTimeMillis() + ms;
++        while (System.currentTimeMillis() < end) {
++            if (cfg.cancelled != null && cfg.cancelled.get()) throw new InterruptedException("ยกเลิกแล้ว");
++            Thread.sleep(Math.min(250, Math.max(1, end - System.currentTimeMillis())));
++        }
++    }
++
++    private static String readAll(InputStream is) throws IOException {
++        if (is == null) return "";
++        ByteArrayOutputStream bos = new ByteArrayOutputStream();
++        byte[] buf = new byte[4096];
++        int n;
++        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
++        is.close();
++        return bos.toString(StandardCharsets.UTF_8.name());
++    }
+ }
+diff --git a/app/src/main/java/com/subx/studio/ui/StudioSessionStore.java b/app/src/main/java/com/subx/studio/ui/StudioSessionStore.java
+index 524dc1c..8d0fa40 100644
+--- a/app/src/main/java/com/subx/studio/ui/StudioSessionStore.java
++++ b/app/src/main/java/com/subx/studio/ui/StudioSessionStore.java
+@@ -6,6 +6,7 @@ import com.subx.studio.transcribe.AudioTrackInfo;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Stack;
++import java.util.concurrent.CopyOnWriteArrayList;
+ 
+ public class StudioSessionStore {
+     private static final StudioSessionStore INSTANCE = new StudioSessionStore();
+@@ -17,7 +18,8 @@ public class StudioSessionStore {
+     public List<AudioTrackInfo> tracks = new ArrayList<>();
+     public int selectedTrackIndex = 0;
+ 
+-    public final List<SubtitleCue> cues = new ArrayList<>();
++    // CopyOnWriteArrayList: the foreground service mutates this list while the UI iterates it
++    public final List<SubtitleCue> cues = new CopyOnWriteArrayList<>();
+     private final Stack<List<SubtitleCue>> undoStack = new Stack<>();
+     private final Stack<List<SubtitleCue>> redoStack = new Stack<>();
+ 
+@@ -25,7 +27,7 @@ public class StudioSessionStore {
+     public int progressPercent = 0;
+     public String statusDetail = "พร้อมทำงาน — เลือกไฟล์สื่อเพื่อเริ่มต้น";
+ 
+-    public void pushUndoSnapshot() {
++    public synchronized void pushUndoSnapshot() {
+         undoStack.push(cloneCues(cues));
+         redoStack.clear();
+     }
+@@ -33,7 +35,7 @@ public class StudioSessionStore {
+     public boolean canUndo() { return !undoStack.isEmpty(); }
+     public boolean canRedo() { return !redoStack.isEmpty(); }
+ 
+-    public boolean undo() {
++    public synchronized boolean undo() {
+         if (undoStack.isEmpty()) return false;
+         redoStack.push(cloneCues(cues));
+         cues.clear();
+@@ -41,7 +43,7 @@ public class StudioSessionStore {
+         return true;
+     }
+ 
+-    public boolean redo() {
++    public synchronized boolean redo() {
+         if (redoStack.isEmpty()) return false;
+         undoStack.push(cloneCues(cues));
+         cues.clear();
+diff --git a/app/src/main/java/com/subx/studio/ui/settings/SettingsProFragment.java b/app/src/main/java/com/subx/studio/ui/settings/SettingsProFragment.java
+index 1db9d2e..1f54384 100644
+--- a/app/src/main/java/com/subx/studio/ui/settings/SettingsProFragment.java
++++ b/app/src/main/java/com/subx/studio/ui/settings/SettingsProFragment.java
+@@ -19,6 +19,7 @@ import androidx.annotation.Nullable;
+ import androidx.fragment.app.Fragment;
+ 
+ import com.subx.studio.R;
++import com.subx.studio.core.ProPrefs;
+ import com.subx.studio.memory.SystemMemoryManager;
+ import com.subx.studio.security.ApiKeyTester;
+ import com.subx.studio.security.SecureKeyStore;
+@@ -33,7 +34,7 @@ import java.util.concurrent.Executors;
+ public class SettingsProFragment extends Fragment {
+     private final String[] providers = {"groq", "gemini", "custom"};
+     private Spinner spinnerProvider;
+-    private EditText etApiKey, etModel, etMemory;
++    private EditText etApiKey, etModel, etMemory, etCustomUrl;
+     private TextView tvTestStatus, tvMemWarning;
+ 
+     @Nullable
+@@ -44,13 +45,14 @@ public class SettingsProFragment extends Fragment {
+         etApiKey = v.findViewById(R.id.et_api_key);
+         etModel = v.findViewById(R.id.et_model_name);
+         etMemory = v.findViewById(R.id.et_system_memory);
++        etCustomUrl = v.findViewById(R.id.et_custom_base_url);
+         tvTestStatus = v.findViewById(R.id.tv_key_test_status);
+         tvMemWarning = v.findViewById(R.id.tv_memory_warning);
+         LinearLayout advContent = v.findViewById(R.id.layout_advanced_content);
+         TextView btnToggleAdv = v.findViewById(R.id.btn_toggle_advanced);
+ 
+         Context ctx = requireContext();
+-        SharedPreferences prefs = ctx.getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
++        SharedPreferences prefs = ctx.getSharedPreferences(ProPrefs.FILE, Context.MODE_PRIVATE);
+         SecureKeyStore keyStore = new SecureKeyStore(ctx);
+         SystemMemoryManager memMgr = new SystemMemoryManager(ctx);
+ 
+@@ -96,11 +98,13 @@ public class SettingsProFragment extends Fragment {
+                 String pr = providers[pos];
+                 prefs.edit().putString("provider", pr).apply();
+                 etApiKey.setText(keyStore.getActiveKey(pr));
++                etModel.setText(ProPrefs.model(prefs, pr));   // each provider keeps its own model (Gemini used to inherit the Groq one)
+             }
+             @Override public void onNothingSelected(AdapterView<?> p) {}
+         });
+ 
+-        etModel.setText(prefs.getString("model", "llama-3.3-70b-versatile"));
++        etModel.setText(ProPrefs.model(prefs, savedProv));
++        etCustomUrl.setText(ProPrefs.customBaseUrl(prefs));
+         List<SystemMemoryManager.MemoryEntry> entries = memMgr.getEntries();
+         if (!entries.isEmpty()) etMemory.setText(entries.get(0).content);
+ 
+@@ -123,9 +127,7 @@ public class SettingsProFragment extends Fragment {
+         v.findViewById(R.id.btn_test_key).setOnClickListener(x -> {
+             String pr = providers[spinnerProvider.getSelectedItemPosition()];
+             String key = etApiKey.getText().toString().trim();
+-            String url = "gemini".equals(pr)
+-                ? "https://generativelanguage.googleapis.com/v1beta/openai/models"
+-                : "https://api.groq.com/openai/v1/models";
++            String url = ProPrefs.endpoint(prefs, pr).replace("/chat/completions", "/models");
+             tvTestStatus.setVisibility(View.VISIBLE);
+             tvTestStatus.setText("กำลังทดสอบการเชื่อมต่อ...");
+             tvTestStatus.setBackgroundResource(R.drawable.bg_pro_pill_info);
+@@ -138,7 +140,9 @@ public class SettingsProFragment extends Fragment {
+         });
+ 
+         v.findViewById(R.id.btn_save_advanced).setOnClickListener(x -> {
+-            prefs.edit().putString("model", etModel.getText().toString().trim()).apply();
++            String curProv = providers[spinnerProvider.getSelectedItemPosition()];
++            ProPrefs.setModel(prefs, curProv, etModel.getText().toString());
++            ProPrefs.setCustomBaseUrl(prefs, etCustomUrl.getText().toString());
+             String memText = etMemory.getText().toString().trim();
+             memMgr.saveEntries(Collections.singletonList(new SystemMemoryManager.MemoryEntry("global_1", "Global", "Style", memText, true)));
+             SystemMemoryManager.CompiledPromptResult check = memMgr.compileForTranslation("Global", 4000);
+diff --git a/app/src/main/res/layout/fragment_settings_pro.xml b/app/src/main/res/layout/fragment_settings_pro.xml
+index 265f5e3..abccb0b 100644
+--- a/app/src/main/res/layout/fragment_settings_pro.xml
++++ b/app/src/main/res/layout/fragment_settings_pro.xml
+@@ -103,7 +103,10 @@
+                 android:layout_marginTop="8dp">
+ 
+                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Model Name" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
+-                <EditText android:id="@+id/et_model_name" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:padding="10dp" android:text="llama-3.3-70b-versatile" android:textColor="@color/pro_text_primary"/>
++                <EditText android:id="@+id/et_model_name" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:padding="10dp" android:text="openai/gpt-oss-120b" android:textColor="@color/pro_text_primary"/>
++
++                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="Custom Base URL (ใช้เมื่อเลือก provider = custom เช่น https://host/v1)" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
++                <EditText android:id="@+id/et_custom_base_url" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:padding="10dp" android:inputType="textUri" android:hint="https://api.example.com/v1" android:textColorHint="@color/pro_text_muted" android:textColor="@color/pro_text_primary"/>
+ 
+                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="System Memory / Glossary Prompt (Global Scope)" android:textColor="@color/pro_text_secondary" android:textSize="12sp"/>
+                 <EditText android:id="@+id/et_system_memory" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="84dp" android:gravity="top" android:layout_marginTop="4dp" android:background="@drawable/bg_pro_input" android:hint="เช่น แปลเป็นภาษาไทยที่เป็นธรรมชาติ คงชื่อเฉพาะไว้..." android:textColorHint="@color/pro_text_muted" android:padding="10dp" android:textColor="@color/pro_text_primary"/>

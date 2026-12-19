@@ -51,7 +51,7 @@ public class SenseVoiceBridge {
     public static boolean isModelReady(Context context) {
         File model = findModelFile(context, "model.int8.onnx");
         File tokens = findModelFile(context, "tokens.txt");
-        return model.exists() && model.length() > 10 * 1024 * 1024 && tokens.exists() && tokens.length() > 1024;
+        return model.exists() && model.length() > 100L * 1024 * 1024 && tokens.exists() && tokens.length() > 1024;
     }
 
     public static void downloadModels(Context context, DownloadProgress listener) throws Exception {
@@ -70,12 +70,14 @@ public class SenseVoiceBridge {
         conn.setInstanceFollowRedirects(true);
         conn.setConnectTimeout(30_000);
         conn.setReadTimeout(60_000);
+        long readSum = 0;
+        long total = 0;
+        try {
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) throw new IllegalStateException("Download HTTP " + code);
-        long total = conn.getContentLengthLong();
+        total = conn.getContentLengthLong();
         try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
             byte[] buf = new byte[16384];
-            long readSum = 0;
             int n, lastPct = -1;
             while ((n = is.read(buf)) > 0) {
                 fos.write(buf, 0, n);
@@ -88,6 +90,16 @@ public class SenseVoiceBridge {
                     }
                 }
             }
+        }
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
+        } finally {
+            conn.disconnect();
+        }
+        if (total > 0 && readSum != total) {
+            tmp.delete();
+            throw new IllegalStateException("ดาวน์โหลดไม่ครบ (" + readSum + "/" + total + " ไบต์) กรุณาลองใหม่");
         }
         if (dest.exists()) dest.delete();
         if (!tmp.renameTo(dest)) throw new IllegalStateException("ไม่สามารถบันทึกไฟล์ " + dest.getName());
@@ -140,8 +152,9 @@ public class SenseVoiceBridge {
         long t0 = System.currentTimeMillis();
         long durMs = (pcm16kMono.length * 1000L) / 16000L;
         if (!isModelReady(context)) {
-            return new SubtitleCue(cueId, chunkStartMs, chunkStartMs + durMs,
-                "[ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice — ไปที่แท็บ Settings เพื่อกดดาวน์โหลด]", "");
+            // Used to return a fake cue containing this warning text, which was then translated
+            // and written into the user's .srt file. Fail loudly instead.
+            throw new IllegalStateException("ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice — ไปที่แท็บ Settings เพื่อกดดาวน์โหลด");
         }
         OfflineRecognizer recognizer = getOrCreate(context, numThreads, language);
         OfflineStream stream = recognizer.createStream();
