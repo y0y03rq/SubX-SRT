@@ -110,7 +110,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         topBar.setPadding(dp(16), dp(14), dp(16), dp(12));
         topBar.setBackgroundColor(CARD_BG);
         topBar.addView(makeText("SubX Studio Pro", 18, TEXT_MAIN, true), new LinearLayout.LayoutParams(0, -2, 1f));
-        topBar.addView(makeBadge("v2.1.0", EMERALD, EMERALD_DARK_TEXT));
+        topBar.addView(makeBadge("v2.2.4", EMERALD, EMERALD_DARK_TEXT));
         root.addView(topBar);
 
         ScrollView sv = new ScrollView(this);
@@ -444,28 +444,37 @@ public class SubXV2MainActivity extends AppCompatActivity {
         c1.addView(makeText(ready ? "✅ โมเดล SenseVoice INT8 พร้อมใช้งานออฟไลน์" : "⚠️ ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice INT8 (~239 MB)", 12, ready ? EMERALD : Color.parseColor("#F59E0B"), true), marginTop(4));
         TextView btnDlModel = makeSecondaryBtn(ready ? "ตรวจสอบ / โหลดโมเดล SenseVoice ใหม่" : "⬇ ดาวน์โหลดโมเดล SenseVoice INT8");
         btnDlModel.setOnClickListener(v -> {
-            Toast.makeText(this, "เริ่มดาวน์โหลดโมเดล SenseVoice เบื้องหลัง...", Toast.LENGTH_SHORT).show();
+            LinearLayout dlgBox = new LinearLayout(this);
+            dlgBox.setOrientation(LinearLayout.VERTICAL);
+            dlgBox.setPadding(dp(20), dp(16), dp(20), dp(16));
+            TextView tvSt = makeText("กำลังเชื่อมต่อ HuggingFace เพื่อโหลด SenseVoice INT8 (~228 MB)...", 13, Color.DKGRAY, false);
+            ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            pb.setMax(100); pb.setProgress(0);
+            dlgBox.addView(tvSt);
+            dlgBox.addView(pb, marginTop(10));
+
+            AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("⬇ ดาวน์โหลดโมเดล SenseVoice INT8")
+                .setView(dlgBox)
+                .setCancelable(false)
+                .show();
+
             new Thread(() -> {
                 try {
-                    // เรียกเมธอดดาวน์โหลดโมเดลที่มีอยู่ใน SenseVoiceBridge หรือพาไปเปิดหน้า Studio เดิม
-                    boolean ok = false;
-                    for (java.lang.reflect.Method m : SenseVoiceBridge.class.getDeclaredMethods()) {
-                        if (m.getName().toLowerCase().contains("download") && m.getParameterTypes().length == 1
-                            && android.content.Context.class.isAssignableFrom(m.getParameterTypes()[0])) {
-                            m.invoke(null, this);
-                            ok = true;
-                            break;
-                        }
-                    }
-                    if (!ok && !SenseVoiceBridge.isModelReady(this)) {
-                        runOnUiThread(() -> {
-                            Toast.makeText(this, "กรุณากดดาวน์โหลดโมเดลจากหน้า Studio เดิม (การ์ดที่ 5 ด้านล่าง)", Toast.LENGTH_LONG).show();
-                        });
-                        return;
-                    }
-                    runOnUiThread(() -> { Toast.makeText(this, "✅ ดาวน์โหลด SenseVoice สำเร็จ!", Toast.LENGTH_LONG).show(); renderCurrentTab(); });
+                    V2ModelDownloader.downloadSenseVoiceInt8(this, (pct, msg) -> runOnUiThread(() -> {
+                        pb.setProgress(pct);
+                        tvSt.setText(msg);
+                    }));
+                    runOnUiThread(() -> {
+                        dlg.dismiss();
+                        Toast.makeText(this, "✅ ดาวน์โหลด SenseVoice INT8 สำเร็จ พร้อมใช้งานออฟไลน์!", Toast.LENGTH_LONG).show();
+                        renderCurrentTab();
+                    });
                 } catch (Exception e) {
-                    runOnUiThread(() -> Toast.makeText(this, "ดาวน์โหลดไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                    runOnUiThread(() -> {
+                        dlg.dismiss();
+                        Toast.makeText(this, "❌ ดาวน์โหลดไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    });
                 }
             }).start();
         });
@@ -570,7 +579,9 @@ public class SubXV2MainActivity extends AppCompatActivity {
         box.addView(makeText("API Key:", 12, Color.DKGRAY, true)); box.addView(etKey);
 
         CheckBox cbPrim = new CheckBox(this); cbPrim.setText("ตั้งเป็น AI ตัวหลัก (Primary)"); cbPrim.setChecked(p.id.equals(store.primaryProfileId));
-        CheckBox cbFall = new CheckBox(this); cbFall.setText("ตั้งเป็น AI ตัวสำรอง (Fallback)"); cbFall.setChecked(p.id.equals(store.fallbackProfileId));
+        CheckBox cbFall = new CheckBox(this); cbFall.setText("ตั้งเป็น AI ตัวสำรอง (Fallback)"); cbFall.setChecked(p.id.equals(store.fallbackProfileId) && !p.id.equals(store.primaryProfileId));
+        cbPrim.setOnCheckedChangeListener((b, chk) -> { if (chk) cbFall.setChecked(false); });
+        cbFall.setOnCheckedChangeListener((b, chk) -> { if (chk) cbPrim.setChecked(false); });
         box.addView(cbPrim); box.addView(cbFall);
 
         new AlertDialog.Builder(this).setTitle("ตั้งค่าโปรไฟล์: " + p.name).setView(box)

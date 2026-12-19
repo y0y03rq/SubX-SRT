@@ -133,7 +133,8 @@ public class V2AiTranslator {
     private static String callProfileWithKeyRotation(V2Store.AiProfile p, String sys, String user) throws Exception {
         String[] keys = p.apiKey.split(",");
         Exception lastErr = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
+        long[] waits = { 3500L, 7500L, 14000L };
+        for (int attempt = 0; attempt < waits.length; attempt++) {
             for (String k : keys) {
                 String key = k.trim();
                 if (key.isEmpty()) continue;
@@ -141,8 +142,9 @@ public class V2AiTranslator {
                     return callModel(p, key, sys, user);
                 } catch (Exception e) {
                     lastErr = e;
-                    if (e.getMessage() != null && e.getMessage().contains("429")) {
-                        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                    String msg = e.getMessage() != null ? e.getMessage() : "";
+                    if (msg.contains("429") || msg.contains("rate_limit")) {
+                        try { Thread.sleep(waits[attempt]); } catch (InterruptedException ignored) {}
                     }
                 }
             }
