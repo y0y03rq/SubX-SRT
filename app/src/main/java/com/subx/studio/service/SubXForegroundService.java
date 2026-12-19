@@ -11,6 +11,7 @@ import com.subx.studio.core.JobDatabaseHelper;
 import com.subx.studio.core.BatchQueueManager;
 import com.subx.studio.export.CentralizedExportEngine;
 import com.subx.studio.export.DownloadsSrtSaver;
+import com.subx.studio.export.SubtitleBurnInEngine;
 import com.subx.studio.memory.SystemMemoryManager;
 import com.subx.studio.model.*;
 import com.subx.studio.security.SecureKeyStore;
@@ -29,6 +30,7 @@ public class SubXForegroundService extends Service {
     public static final String ACTION_START_ASR = "com.subx.studio.ACTION_START_ASR";
     public static final String ACTION_START_TRANSLATE = "com.subx.studio.ACTION_START_TRANSLATE";
     public static final String ACTION_START_BATCH = "com.subx.studio.ACTION_START_BATCH";
+    public static final String ACTION_START_BURNIN = "com.subx.studio.ACTION_START_BURNIN";
     public static final String ACTION_CANCEL = "com.subx.studio.ACTION_CANCEL";
     public static final String ACTION_PROGRESS_UPDATE = "com.subx.studio.ACTION_PROGRESS_UPDATE";
 
@@ -59,6 +61,10 @@ public class SubXForegroundService extends Service {
         } else if (ACTION_START_BATCH.equals(action)) {
             startForegroundCompat("กำลังเริ่มรันคิวหลายไฟล์...", 0);
             runBatchQueueJob();
+        } else if (ACTION_START_BURNIN.equals(action)) {
+            boolean dual = intent.getBooleanExtra("dual_sub", false);
+            startForegroundCompat("กำลังเตรียมฝังซับลงวิดีโอ (Hardsub)...", 0);
+            runBurnInJob(dual);
         }
         return START_NOT_STICKY;
     }
@@ -234,6 +240,32 @@ public class SubXForegroundService extends Service {
                 }
                 publishState(cancelled.get() ? "IDLE" : "DONE", 100,
                     cancelled.get() ? "ยกเลิกคิวแล้ว" : "ประมวลผลคิวครบ " + processed + " ไฟล์แล้ว (บันทึก SRT ที่ Downloads/SubX_SRT/)", false);
+            } finally { finishService(wl); }
+        });
+    }
+
+    
+    private void runBurnInJob(boolean dualSub) {
+        cancelled.set(false); isRunning.set(true);
+        executor.execute(() -> {
+            PowerManager.WakeLock wl = acquireWakeLock();
+            StudioSessionStore s = StudioSessionStore.get();
+            JobDatabaseHelper db = new JobDatabaseHelper(this);
+            try {
+                if (s.selectedMediaUri == null || s.cues.isEmpty()) {
+                    publishState("IDLE", 0, "กรุณาเลือกวิดีโอและมีซับก่อนฝังซับ", false);
+                    return;
+                }
+                publishState("EXPORT", 5, "กำลังฝังซับลงวิดีโอ (Hardsub MP4)...", true);
+                String savedPath = SubtitleBurnInEngine.burnInToDownloads(
+                    getApplicationContext(), s.selectedMediaUri, s.displayName,
+                    new ArrayList<>(s.cues), dualSub, cancelled,
+                    (pct, detail) -> publishState("EXPORT", pct, detail, true));
+                db.appendLog("burnin", s.displayName, "BURNIN", "INFO", "ฝังซับลงวิดีโอสำเร็จ", savedPath);
+                publishState("DONE", 100, "ฝังซับสำเร็จ! บันทึกที่: " + savedPath, false);
+            } catch (Exception e) {
+                db.appendLog("burnin", s.displayName, "BURNIN", "ERROR", "ฝังซับไม่สำเร็จ", e.toString());
+                publishState("IDLE", 0, "ฝังซับไม่สำเร็จ: " + e.getMessage(), false);
             } finally { finishService(wl); }
         });
     }

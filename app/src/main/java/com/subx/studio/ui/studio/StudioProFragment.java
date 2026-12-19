@@ -81,6 +81,8 @@ public class StudioProFragment extends Fragment {
         v.findViewById(R.id.btn_shift_plus).setOnClickListener(x -> shiftAllCues(500L));
                 View btnImp = v.findViewById(R.id.btn_import_srt);
         if (btnImp != null) btnImp.setOnClickListener(x -> srtPicker.launch(new String[]{"*/*"}));
+                View bBurn = v.findViewById(R.id.btn_burn_in_video);
+        if (bBurn != null) bBurn.setOnClickListener(x -> StudioBurnInHelper.promptAndStartBurnIn(getContext()));
         v.findViewById(R.id.btn_studio_export).setOnClickListener(x -> exportFromStudio());
 
         refreshList();

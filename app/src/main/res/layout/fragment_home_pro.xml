@@ -182,6 +182,7 @@
                     android:textSize="12sp"
                     android:visibility="gone" />
             </LinearLayout>
+            <include layout="@layout/view_home_batch_queue" />
         </LinearLayout>
     </ScrollView>
 
@@ -253,5 +254,4 @@
         </LinearLayout>
     </LinearLayout>
 
-        <include layout="@layout/view_home_batch_queue" />
-    </LinearLayout>
+        </LinearLayout>
