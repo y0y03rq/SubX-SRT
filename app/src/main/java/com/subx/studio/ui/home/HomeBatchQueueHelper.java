@@ -49,13 +49,6 @@ public class HomeBatchQueueHelper {
             btnClear.setOnClickListener(v -> {
                 BatchQueueManager.get().clearAll();
                 updateStatus(tvStatus);
-        CheckBox cbAutoTr = root.findViewById(R.id.cb_batch_auto_translate);
-        if (cbAutoTr != null) {
-            SharedPreferences prefs = ctx.getSharedPreferences("subx_pro_prefs", Context.MODE_PRIVATE);
-            cbAutoTr.setChecked(prefs.getBoolean("batch_auto_translate", true));
-            cbAutoTr.setOnCheckedChangeListener((b, isChecked) ->
-                prefs.edit().putBoolean("batch_auto_translate", isChecked).apply());
-        }
 
                 Toast.makeText(ctx, "ล้างรายการคิวแล้ว", Toast.LENGTH_SHORT).show();
             });

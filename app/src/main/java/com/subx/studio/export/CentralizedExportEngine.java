@@ -113,4 +113,30 @@ public class CentralizedExportEngine {
             zos.closeEntry();
         }
     }
+
+    public static String buildSrt(java.util.List<com.subx.studio.model.SubtitleCue> cues, boolean useTranslated) {
+        StringBuilder sb = new StringBuilder();
+        if (cues == null) return "";
+        int idx = 1;
+        for (com.subx.studio.model.SubtitleCue c : cues) {
+            String txt = (useTranslated && c.translatedText != null && !c.translatedText.trim().isEmpty())
+                ? c.translatedText.trim()
+                : (c.originalText != null ? c.originalText.trim() : "");
+            if (txt.isEmpty()) continue;
+            sb.append(idx++).append("\n")
+              .append(formatSrtTime(c.startMs)).append(" --> ").append(formatSrtTime(c.endMs)).append("\n")
+              .append(txt).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    private static String formatSrtTime(long ms) {
+        if (ms < 0) ms = 0;
+        long h = ms / 3600000;
+        long m = (ms % 3600000) / 60000;
+        long s = (ms % 60000) / 1000;
+        long milli = ms % 1000;
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d,%03d", h, m, s, milli);
+    }
+
 }

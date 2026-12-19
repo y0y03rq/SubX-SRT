@@ -178,7 +178,8 @@ public class SubXForegroundService extends Service {
                     s.fileSizeBytes = entry.fileSizeBytes;
                     s.selectedTrackIndex = 0;
 
-                    publishState("ASR", 10, "คิว #" + processed + ": " + entry.displayName, true);
+                    final int currentQueueIdx = processed;
+                    publishState("ASR", 10, "คิว #" + currentQueueIdx + ": " + entry.displayName, true);
                     AsrBenchmarkMetrics metrics = new AsrBenchmarkMetrics();
                     List<SubtitleCue> generated = new ArrayList<>();
                     try {
@@ -193,7 +194,7 @@ public class SubXForegroundService extends Service {
                                     if (cue != null) generated.add(cue);
                                 }
                                 int pct = metrics.audioDurationMs > 0 ? (int) Math.min(95, (endMs * 100L) / metrics.audioDurationMs) : 50;
-                                publishState("ASR", pct, "คิว #" + processed + " (" + entry.displayName + "): " + generated.size() + " cues", true);
+                                publishState("ASR", pct, "คิว #" + currentQueueIdx + " (" + entry.displayName + "): " + generated.size() + " cues", true);
                             });
                         s.cues.clear();
                         s.cues.addAll(generated);
@@ -205,7 +206,7 @@ public class SubXForegroundService extends Service {
                             String apiKey = new SecureKeyStore(this).getActiveKey(provider);
                             if (apiKey != null && !apiKey.isEmpty()) {
                                 try {
-                                    publishState("TRANSLATE", 96, "คิว #" + processed + " กำลังแปลไทย + เกลาภาษา...", true);
+                                    publishState("TRANSLATE", 96, "คิว #" + currentQueueIdx + " กำลังแปลไทย + เกลาภาษา...", true);
                                     SystemMemoryManager.CompiledPromptResult mem = new SystemMemoryManager(this).compileForTranslation("Global", 4000);
                                     TranslationEngine.Config cfg = new TranslationEngine.Config();
                                     cfg.baseUrl = "gemini".equals(provider)

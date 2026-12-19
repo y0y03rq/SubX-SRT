@@ -122,7 +122,7 @@ public class SenseVoiceBridge {
 
         FeatureConfig feat = new FeatureConfig();
         feat.setSampleRate(16000);
-        feat.setFeatureDimension(80);
+        feat.setFeatureDim(80);
 
         OfflineRecognizerConfig cfg = new OfflineRecognizerConfig();
         cfg.setFeatConfig(feat);
