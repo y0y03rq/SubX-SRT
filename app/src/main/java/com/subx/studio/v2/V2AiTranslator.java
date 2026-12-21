@@ -57,7 +57,7 @@ public class V2AiTranslator {
         final V2Store.AiProfile fallback = (rawFallback != null && primary != null && rawFallback.id.equals(primary.id)) ? null : rawFallback;
 
         String sysPrompt = buildSystemPrompt(store, sceneContext);
-        int batchSize = 20;
+        int batchSize = 40;
         int total = cues.size();
         AtomicReference<String> usedProvider = new AtomicReference<>(primary != null ? primary.name : "AI");
         AtomicInteger doneCount = new AtomicInteger(0);
@@ -87,7 +87,7 @@ public class V2AiTranslator {
                         if (primary != null && primary.apiKey != null && !primary.apiKey.trim().isEmpty()) {
                             try {
                                 reply = callProfileWithKeyRotation(primary, sysPrompt, userMsg.toString());
-                                usedProvider.set(primary.name);
+                                usedProvider.set(primary.name + " [" + primary.model + "]");
                             } catch (Exception e) { err1 = e; }
                         }
                         if (reply == null && fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) {
@@ -137,8 +137,8 @@ public class V2AiTranslator {
                         "3) หากต้นฉบับเป็นเพียงเสียงอุทาน/ลมหายใจไม่มีความหมายให้ตอบ [SKIP] 4) คงเลข [หมายเลข] ให้ครบทุกบรรทัด";
                     V2Store.AiProfile repairProf = (fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary;
                     if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
-                        for (int b = 0; b < badIdx.size() && !cancelled.get(); b += 15) {
-                            int bEnd = Math.min(badIdx.size(), b + 15);
+                        for (int b = 0; b < badIdx.size() && !cancelled.get(); b += 25) {
+                            int bEnd = Math.min(badIdx.size(), b + 25);
                             StringBuilder msg = new StringBuilder();
                             for (int k = b; k < bEnd; k++) {
                                 int ci = badIdx.get(k);
@@ -206,7 +206,7 @@ public class V2AiTranslator {
 
         JSONObject body = new JSONObject();
         body.put("model", p.model == null ? "" : p.model.trim());
-        body.put("temperature", 0.25);
+        body.put("temperature", 0.3);
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system").put("content", sys));
         msgs.put(new JSONObject().put("role", "user").put("content", user));
@@ -236,7 +236,7 @@ public class V2AiTranslator {
         body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", sys))));
         body.put("contents", new JSONArray().put(new JSONObject().put("role", "user")
             .put("parts", new JSONArray().put(new JSONObject().put("text", user)))));
-        body.put("generationConfig", new JSONObject().put("temperature", 0.25));
+        body.put("generationConfig", new JSONObject().put("temperature", 0.3));
 
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod("POST");

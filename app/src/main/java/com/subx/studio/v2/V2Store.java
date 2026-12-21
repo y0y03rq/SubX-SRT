@@ -373,7 +373,11 @@ public class V2Store {
             else out = !th.isEmpty() ? th : orig;
             if (out.isEmpty()) continue;
             if (th.equalsIgnoreCase("[SKIP]") || out.equalsIgnoreCase("[SKIP]")) continue;
-            if (!"original".equals(type) && out.matches("^[\\.。…\\s\\-~—]+$")) continue;
+            if (!"original".equals(type)) {
+                if (out.matches("^[\\.。…\\s\\-~—_♪♫!！\\?？,、]+$")) continue;
+                if (out.matches("^[\\(\\[（【].*[\\)\\]）】]$")) continue;
+                if (out.contains("ขอบคุณที่รับชม") || out.toLowerCase().contains("thank you for watching")) continue;
+            }
 
             if ("txt".equalsIgnoreCase(format)) {
                 sb.append(out).append("\n");

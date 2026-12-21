@@ -11,7 +11,13 @@ import java.util.regex.Pattern;
 
 public class AsrPostFilter {
 
-    private static final Pattern PUNCT_ONLY = Pattern.compile("^[\\s\\.。,、\\?？!！…\\-~—_]+$");
+    private static final Pattern PUNCT_ONLY = Pattern.compile("^[\\s\\.。,、\\?？!！…\\-~—_♪♫]+$");
+    // ตัดคำหลอนคลาสสิกของ Whisper (YouTube outro / เครดิตซับ / สัญลักษณ์ดนตรี)
+    private static final Pattern WHISPER_HALLUCINATION = Pattern.compile(
+        "(?i)(ご視聴ありがとう|チャンネル登録|高評価|字幕作成|提供でお送り|最後までご覧|" +
+        "thank you for watching|thanks for watching|please subscribe|amara\\.org|subtitles by|translated by|" +
+        "ขอบคุณที่รับชม|กดติดตาม|กดไลค์|^[\\(\\[（【](?:音楽|拍手|笑|music|applause|laughter|silence)[\\)\\]）】]$)"
+    );
     // ตัดเสียงคราง/ลมหายใจสั้นๆ เช่น あー, あっ, んっ, はぁ, ふぅ, うっ, おっ, …… (ไม่ตัดคำพูดจริงเช่น はい, いや, いいよ)
     private static final Pattern VOCAL_MOAN_ONLY = Pattern.compile(
         "^[あぁうぅおぉんっアァウゥオォンッー〜~…\\.。,、!！\\?？\\s]+$"
@@ -55,6 +61,7 @@ public class AsrPostFilter {
             String t = c.originalText.trim();
             if (t.isEmpty()) continue;
             if (PUNCT_ONLY.matcher(t).matches()) continue;
+            if (WHISPER_HALLUCINATION.matcher(t).find()) continue;
             if (VOCAL_MOAN_ONLY.matcher(t).matches()) continue;
             if (BREATH_SIGH.matcher(t).matches()) continue;
             if (HALLUCINATIONS.contains(t.toLowerCase())) continue;
