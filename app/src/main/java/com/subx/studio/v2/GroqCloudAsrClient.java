@@ -169,7 +169,8 @@ public class GroqCloudAsrClient {
 
     private static List<SubtitleCue> callGroqWhisper(File audioFile, String apiKey, String lang, long offsetMs) throws Exception {
         String boundary = "----SubXBoundary" + System.currentTimeMillis();
-        HttpURLConnection conn = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection();
+        String cloudUrl = ""; try { cloudUrl = V2Store.loadSettings(ctx).cloudAsrUrl; } catch (Exception ignored) {}
+        HttpURLConnection conn = (HttpURLConnection) new URL((cloudUrl != null && !cloudUrl.trim().isEmpty() ? cloudUrl.trim() : "https://api.groq.com/openai/v1/audio/transcriptions")).openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setConnectTimeout(30_000);

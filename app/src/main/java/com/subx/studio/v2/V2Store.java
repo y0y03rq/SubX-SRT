@@ -143,7 +143,7 @@ public class V2Store {
 
         AiProfile gemini = new AiProfile();
         gemini.id = "gemini"; gemini.name = "Google Gemini"; gemini.type = "gemini";
-        gemini.baseUrl = "https://generativelanguage.googleapis.com/v1beta"; gemini.model = "gemini-2.5-flash"; gemini.apiKey = "";
+        gemini.baseUrl = "https://generativelanguage.googleapis.com/v1beta"; gemini.model = "gemini-3.5-flash-lite"; gemini.apiKey = "";
         profiles.add(gemini);
 
         AiProfile numes = new AiProfile();

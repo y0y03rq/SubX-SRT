@@ -230,7 +230,7 @@ public class V2AiTranslator {
     }
 
     private static String callGemini(String model, String apiKey, String sys, String user) throws Exception {
-        String m = (model == null || model.trim().isEmpty()) ? "gemini-2.5-flash" : model.trim();
+        String m = (model == null || model.trim().isEmpty()) ? "gemini-3.5-flash-lite" : model.trim();
         String url = "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent?key=" + apiKey;
         JSONObject body = new JSONObject();
         body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", sys))));
