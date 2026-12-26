@@ -89,7 +89,29 @@ public class V2PipelineService extends Service {
     private void processSingleJob(V2Store store, V2Store.JobItem job, int num, int total) {
         try {
             Uri uri = Uri.parse(job.uriString);
-            if (job.isSrtOnly) {
+            boolean skippedAsrFromCkpt = false;
+            boolean usedGeminiDirect = false;
+            if (job.cues == null || job.cues.isEmpty()) {
+                List<SubtitleCue> ckpt = SrtAutoRepair.loadCheckpoint(this, job);
+                if (ckpt != null && !ckpt.isEmpty()) {
+                    job.cues = ckpt;
+                    skippedAsrFromCkpt = true;
+                    updateJob(job, V2Store.STATE_TRANSLATING, 55, "กู้คืน Checkpoint เดิม (" + ckpt.size() + " บรรทัด) ทำต่ออัตโนมัติ...");
+                }
+            }
+            if (skippedAsrFromCkpt) {
+                // ใช้ข้อมูลจาก Checkpoint เดิมข้ามขั้นตอนถอดเสียง
+            } else if (!job.isSrtOnly && store.useGeminiDirectTranslate) {
+                updateJob(job, V2Store.STATE_TRANSCRIBING, 10, "✨ Gemini Live Translate (" + num + "/" + total + ")...");
+                job.cues = GeminiDirectTranslateClient.transcribeAndTranslate(this, uri, store, cancelled,
+                    (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING,
+                        15 + (int) ((ch * 75.0) / Math.max(1, totCh)),
+                        "✨ Gemini Live Translate ท่อน " + ch + "/" + totCh + "..."));
+                job.asrUsed = "Gemini Live Translate";
+                job.translatorUsed = "Gemini Live Translate";
+                usedGeminiDirect = true;
+                SrtAutoRepair.saveCheckpoint(this, job);
+            } else if (job.isSrtOnly) {
                 updateJob(job, V2Store.STATE_TRANSLATING, 15, "กำลังอ่านไฟล์ .SRT...");
                 StringBuilder sb = new StringBuilder();
                 try (InputStream is = getContentResolver().openInputStream(uri);
@@ -103,7 +125,8 @@ public class V2PipelineService extends Service {
                 updateNotif("ถอดเสียง " + job.displayName, 20);
                 List<SubtitleCue> cues = null;
                 String groqKey = store.getEffectiveGroqKey();
-                if (store.useCloudAsr && !groqKey.isEmpty()) {
+                String customCloudUrl = (store.cloudAsrUrl != null) ? store.cloudAsrUrl.trim() : "";
+                if (store.useCloudAsr && (!customCloudUrl.isEmpty() || !groqKey.isEmpty())) {
                     try {
                         cues = GroqCloudAsrClient.transcribe(this, uri, groqKey, store.sourceLanguage, cancelled,
                             (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING,
@@ -115,8 +138,7 @@ public class V2PipelineService extends Service {
                     }
                 }
                 if (cues == null && !cancelled.get()) {
-                    cues = runSenseVoiceOffline(uri, job);
-                    job.asrUsed = "SenseVoice Offline";
+                    throw new IllegalStateException("Cloud ASR ถอดเสียงไม่สำเร็จ กรุณาเช็ก Endpoint/Key หรือเน็ตแล้วลองใหม่");
                 }
                 job.cues = cues;
             }
@@ -137,7 +159,8 @@ public class V2PipelineService extends Service {
                 return;
             }
 
-            if (store.autoTranslate || job.isSrtOnly) {
+            SrtAutoRepair.saveCheckpoint(this, job);
+            if (!usedGeminiDirect && (store.autoTranslate || job.isSrtOnly)) {
                 updateJob(job, V2Store.STATE_TRANSLATING, 60, "กำลังแปลเป็นภาษาไทย (2x Parallel)...");
                 updateNotif("แปลภาษาไทย: " + job.displayName, 70);
                 String provider = V2AiTranslator.translateAll(store, job.cues, store.sceneContext, cancelled,
@@ -155,10 +178,12 @@ public class V2PipelineService extends Service {
 
             String base = job.displayName.replaceAll("\\.[^.]+$", "").replaceAll("[\\\\/:*?\"<>|]", "_");
             String outName = store.defaultPrefix + base + ".srt";
+            SrtAutoRepair.repairCues(job.cues);
             String srt = V2Store.buildSubtitleText(job.cues, store.defaultExportType, "srt");
             String savedPath = V2Store.saveTextToDownloads(this, "SubX_SRT", outName, "application/x-subrip", srt);
 
             updateJob(job, V2Store.STATE_COMPLETED, 100, "เสร็จแล้ว · " + job.cues.size() + " บรรทัด · " + savedPath);
+            SrtAutoRepair.clearCheckpoint(this, job);
             store.saveJobsHistory(this);
             updateNotif("เสร็จแล้ว: " + outName, 100);
         } catch (Exception e) {

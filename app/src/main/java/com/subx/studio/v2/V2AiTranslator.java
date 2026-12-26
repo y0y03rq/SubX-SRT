@@ -75,7 +75,7 @@ public class V2AiTranslator {
             for (int[] r : ranges) {
                 final int start = r[0], end = r[1];
                 futures.add(pool.submit(() -> {
-                    if (cancelled.get() || firstError.get() != null) return;
+                    if (cancelled.get()) return;
                     try {
                         StringBuilder userMsg = new StringBuilder();
                         for (int i = start; i < end; i++) {
@@ -114,7 +114,7 @@ public class V2AiTranslator {
             for (Future<?> f : futures) {
                 try { f.get(); } catch (Exception ignored) {}
             }
-            if (firstError.get() != null && !cancelled.get()) throw firstError.get();
+            // ปล่อยให้ Pass 2 ซ่อม Batch ที่ Error อัตโนมัติ
         } finally {
             pool.shutdownNow();
         }
@@ -137,8 +137,8 @@ public class V2AiTranslator {
                         "3) หากต้นฉบับเป็นเพียงเสียงอุทาน/ลมหายใจไม่มีความหมายให้ตอบ [SKIP] 4) คงเลข [หมายเลข] ให้ครบทุกบรรทัด";
                     V2Store.AiProfile repairProf = (fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary;
                     if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
-                        for (int b = 0; b < badIdx.size() && !cancelled.get(); b += 25) {
-                            int bEnd = Math.min(badIdx.size(), b + 25);
+                        for (int b = 0; b < badIdx.size() && !cancelled.get(); b += 15) {
+                            int bEnd = Math.min(badIdx.size(), b + 15);
                             StringBuilder msg = new StringBuilder();
                             for (int k = b; k < bEnd; k++) {
                                 int ci = badIdx.get(k);
@@ -206,6 +206,7 @@ public class V2AiTranslator {
 
         JSONObject body = new JSONObject();
         body.put("model", p.model == null ? "" : p.model.trim());
+        if (String.valueOf(p.model == null ? "" : p.model.trim()).toLowerCase().contains("qwen3")) { body.put("reasoning_effort", "none"); }
         body.put("temperature", 0.3);
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system").put("content", sys));

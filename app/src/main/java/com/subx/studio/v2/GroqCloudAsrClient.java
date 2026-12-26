@@ -33,11 +33,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class GroqCloudAsrClient {
 
+    private static volatile String activeCloudAsrUrl = "";
+    private static volatile String activeCloudAsrModel = "";
+
     public interface ChunkCallback {
         void onChunkProgress(int chunkIdx, int totalChunks);
     }
 
-    private static class AudioChunk {
+    public static class AudioChunk {
         File file;
         long offsetMs;
         AudioChunk(File f, long off) { this.file = f; this.offsetMs = off; }
@@ -51,6 +54,18 @@ public class GroqCloudAsrClient {
             AtomicBoolean cancelled,
             ChunkCallback cb
     ) throws Exception {
+        String _customUrl = "";
+        String _customKey = "";
+        String _customModel = "";
+        try {
+            V2Store _st = V2Store.get(ctx);
+            if (_st.cloudAsrUrl != null) _customUrl = _st.cloudAsrUrl.trim();
+            if (_st.cloudAsrKey != null) _customKey = _st.cloudAsrKey.trim();
+            if (_st.cloudAsrModel != null) _customModel = _st.cloudAsrModel.trim();
+        } catch (Exception ignored) {}
+        activeCloudAsrUrl = _customUrl;
+        activeCloudAsrModel = _customModel;
+        if (!activeCloudAsrUrl.isEmpty()) { apiKeysCsv = !_customKey.isEmpty() ? _customKey : "subx-aws"; }
         String[] keys = apiKeysCsv.split(",");
         List<AudioChunk> chunks = extractAudioChunks(ctx, mediaUri, 15 * 60 * 1_000_000L); // ท่อนละ 15 นาที
         List<SubtitleCue> allCues = new ArrayList<>();
@@ -70,7 +85,7 @@ public class GroqCloudAsrClient {
         }
     }
 
-    private static List<AudioChunk> extractAudioChunks(Context ctx, Uri uri, long maxChunkUs) throws Exception {
+    public static List<AudioChunk> extractAudioChunks(Context ctx, Uri uri, long maxChunkUs) throws Exception {
         List<AudioChunk> chunks = new ArrayList<>();
         MediaExtractor ex = new MediaExtractor();
         try {
@@ -169,17 +184,16 @@ public class GroqCloudAsrClient {
 
     private static List<SubtitleCue> callGroqWhisper(File audioFile, String apiKey, String lang, long offsetMs) throws Exception {
         String boundary = "----SubXBoundary" + System.currentTimeMillis();
-        String cloudUrl = ""; try { cloudUrl = V2Store.loadSettings(ctx).cloudAsrUrl; } catch (Exception ignored) {}
-        HttpURLConnection conn = (HttpURLConnection) new URL((cloudUrl != null && !cloudUrl.trim().isEmpty() ? cloudUrl.trim() : "https://api.groq.com/openai/v1/audio/transcriptions")).openConnection();
+        HttpURLConnection conn = (HttpURLConnection) new URL((!activeCloudAsrUrl.isEmpty() ? activeCloudAsrUrl : "https://api.groq.com/openai/v1/audio/transcriptions")).openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setConnectTimeout(30_000);
-        conn.setReadTimeout(90_000);
+        conn.setReadTimeout(!activeCloudAsrUrl.isEmpty() ? 300_000 : 90_000);
         conn.setRequestProperty("Authorization", "Bearer " + apiKey);
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
 
         try (DataOutputStream dos = new DataOutputStream(conn.getOutputStream())) {
-            writeFormField(dos, boundary, "model", "whisper-large-v3-turbo");
+            writeFormField(dos, boundary, "model", (!activeCloudAsrUrl.isEmpty() && !activeCloudAsrModel.isEmpty() ? activeCloudAsrModel : "whisper-large-v3-turbo"));
             writeFormField(dos, boundary, "response_format", "verbose_json");
             if (lang != null && !lang.isEmpty() && !"auto".equalsIgnoreCase(lang)) {
                 writeFormField(dos, boundary, "language", lang);

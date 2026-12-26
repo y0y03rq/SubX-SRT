@@ -96,7 +96,11 @@ public class V2Store {
     public String primaryProfileId = "groq";
     public String fallbackProfileId = "nvidia";
     public String groqAsrKey = "";
+    public String cloudAsrUrl = "https://54-66-213-155.sslip.io/v1/audio/transcriptions";
+    public String cloudAsrKey = "subx-aws";
+    public String cloudAsrModel = "sensevoice";
     public boolean useCloudAsr = true;
+    public boolean useGeminiDirectTranslate = false;
     public boolean autoTranslate = true;
     public String sourceLanguage = "auto";
     public String sceneContext = "";
@@ -168,7 +172,11 @@ public class V2Store {
         primaryProfileId = sp.getString("primaryProfileId", "groq");
         fallbackProfileId = sp.getString("fallbackProfileId", "nvidia");
         groqAsrKey = sp.getString("groqAsrKey", "");
+        cloudAsrUrl = sp.getString("cloudAsrUrl", "https://54-66-213-155.sslip.io/v1/audio/transcriptions");
+        cloudAsrKey = sp.getString("cloudAsrKey", "subx-aws");
+        cloudAsrModel = sp.getString("cloudAsrModel", "sensevoice");
         useCloudAsr = sp.getBoolean("useCloudAsr", true);
+        useGeminiDirectTranslate = sp.getBoolean("useGeminiDirectTranslate", false);
         autoTranslate = sp.getBoolean("autoTranslate", true);
         sourceLanguage = sp.getString("sourceLanguage", "auto");
         sceneContext = sp.getString("sceneContext", "");
@@ -186,6 +194,14 @@ public class V2Store {
             } catch (Exception ignored) {}
         }
         ensureDefaultProfiles();
+        boolean hasBedrock = false;
+        for (AiProfile p : profiles) if ("bedrock_qwen".equals(p.id)) { hasBedrock = true; break; }
+        if (!hasBedrock) {
+            AiProfile br = new AiProfile();
+            br.id = "bedrock_qwen"; br.name = "AWS Bedrock (Qwen Proxy)"; br.type = "custom";
+            br.baseUrl = "https://your-aws-proxy/v1"; br.model = "qwen.qwen3-32b-v1:0"; br.apiKey = "";
+            profiles.add(br);
+        }
         loadJobsHistory(ctx);
     }
 
@@ -199,7 +215,11 @@ public class V2Store {
             .putString("primaryProfileId", primaryProfileId)
             .putString("fallbackProfileId", fallbackProfileId)
             .putString("groqAsrKey", groqAsrKey)
+            .putString("cloudAsrUrl", cloudAsrUrl == null ? "" : cloudAsrUrl)
+            .putString("cloudAsrKey", cloudAsrKey == null ? "" : cloudAsrKey)
+            .putString("cloudAsrModel", cloudAsrModel == null ? "" : cloudAsrModel)
             .putBoolean("useCloudAsr", useCloudAsr)
+            .putBoolean("useGeminiDirectTranslate", useGeminiDirectTranslate)
             .putBoolean("autoTranslate", autoTranslate)
             .putString("sourceLanguage", sourceLanguage)
             .putString("sceneContext", sceneContext)
@@ -291,6 +311,9 @@ public class V2Store {
         root.put("primaryProfileId", primaryProfileId);
         root.put("fallbackProfileId", fallbackProfileId);
         root.put("groqAsrKey", includeKeys ? groqAsrKey : "");
+        root.put("cloudAsrUrl", cloudAsrUrl == null ? "" : cloudAsrUrl);
+        root.put("cloudAsrKey", includeKeys && cloudAsrKey != null ? cloudAsrKey : "");
+        root.put("cloudAsrModel", cloudAsrModel == null ? "" : cloudAsrModel);
         root.put("useCloudAsr", useCloudAsr);
         root.put("autoTranslate", autoTranslate);
         root.put("sourceLanguage", sourceLanguage);
@@ -317,6 +340,10 @@ public class V2Store {
         fallbackProfileId = root.optString("fallbackProfileId", fallbackProfileId);
         String gk = root.optString("groqAsrKey", "");
         if (!gk.isEmpty()) groqAsrKey = gk;
+        cloudAsrUrl = root.optString("cloudAsrUrl", cloudAsrUrl);
+        String ck = root.optString("cloudAsrKey", "");
+        if (!ck.isEmpty()) cloudAsrKey = ck;
+        cloudAsrModel = root.optString("cloudAsrModel", cloudAsrModel);
         useCloudAsr = root.optBoolean("useCloudAsr", useCloudAsr);
         autoTranslate = root.optBoolean("autoTranslate", autoTranslate);
         sourceLanguage = root.optString("sourceLanguage", sourceLanguage);

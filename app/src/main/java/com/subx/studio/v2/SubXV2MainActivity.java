@@ -110,7 +110,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         topBar.setPadding(dp(16), dp(14), dp(16), dp(12));
         topBar.setBackgroundColor(CARD_BG);
         topBar.addView(makeText("SubX Studio Pro", 18, TEXT_MAIN, true), new LinearLayout.LayoutParams(0, -2, 1f));
-        topBar.addView(makeBadge("v2.2.7", EMERALD, EMERALD_DARK_TEXT));
+        topBar.addView(makeBadge("v2.3.0", EMERALD, EMERALD_DARK_TEXT));
         root.addView(topBar);
 
         ScrollView sv = new ScrollView(this);
@@ -191,7 +191,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         cfgCard.addView(makeText("การตั้งค่างาน (Job Settings)", 14, TEXT_MAIN, true));
 
         Switch swCloud = new Switch(this);
-        swCloud.setText("⚡ ใช้ Groq Cloud ASR เป็นตัวหลัก (สลับออฟไลน์อัตโนมัติ)");
+        swCloud.setText("☁️ ใช้ Cloud ASR (SenseVoice / Groq) เป็นตัวหลัก");
         swCloud.setTextColor(TEXT_MAIN); swCloud.setChecked(store.useCloudAsr);
         swCloud.setOnCheckedChangeListener((b, chk) -> { store.useCloudAsr = chk; store.save(this); });
         cfgCard.addView(swCloud, marginTop(8));
@@ -439,7 +439,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
     private void renderSettingsTab() {
         // Card 1: Offline & Cloud ASR
         LinearLayout c1 = makeCard();
-        c1.addView(makeText("1. 🎙️ ถอดเสียง (Offline + Cloud ASR)", 15, TEXT_MAIN, true));
+        c1.addView(makeText("1. 🎙️ ถอดเสียง (Cloud ASR)", 15, TEXT_MAIN, true));
         boolean ready = SenseVoiceBridge.isModelReady(this);
         c1.addView(makeText(ready ? "✅ โมเดล SenseVoice INT8 พร้อมใช้งานออฟไลน์" : "⚠️ ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice INT8 (~239 MB)", 12, ready ? EMERALD : Color.parseColor("#F59E0B"), true), marginTop(4));
         TextView btnDlModel = makeSecondaryBtn(ready ? "ตรวจสอบ / โหลดโมเดล SenseVoice ใหม่" : "⬇ ดาวน์โหลดโมเดล SenseVoice INT8");
@@ -479,6 +479,68 @@ public class SubXV2MainActivity extends AppCompatActivity {
             }).start();
         });
         c1.addView(btnDlModel, marginTop(8));
+        // --- SenseVoice Cloud ASR Section (v2.3.0) ---
+        // --- SenseVoice Cloud ASR Section (v2.3.0) ---
+        c1.addView(makeText("🎙️ SenseVoice Cloud Endpoint URL (เว้นว่าง = ใช้ Groq):", 12, TEXT_SUB, false), marginTop(12));
+        EditText etCloudAsrUrl = makeInput("https://54-66-213-155.sslip.io/v1/audio/transcriptions", store.cloudAsrUrl == null ? "" : store.cloudAsrUrl);
+        c1.addView(etCloudAsrUrl, marginTop(4));
+
+        c1.addView(makeText("🔑 SenseVoice API Key:", 12, TEXT_SUB, false), marginTop(8));
+        EditText etCloudAsrKey = makeInput("subx-aws", store.cloudAsrKey == null ? "" : store.cloudAsrKey);
+        c1.addView(etCloudAsrKey, marginTop(4));
+
+        c1.addView(makeText("🤖 SenseVoice Model (เช่น sensevoice หรือ whisper-1):", 12, TEXT_SUB, false), marginTop(8));
+        EditText etCloudAsrModel = makeInput("sensevoice", store.cloudAsrModel == null ? "" : store.cloudAsrModel);
+        c1.addView(etCloudAsrModel, marginTop(4));
+
+        LinearLayout awsRow = new LinearLayout(this);
+        awsRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnSaveAws = makePrimaryBtn("💾 บันทึก SenseVoice");
+        btnSaveAws.setOnClickListener(v -> {
+            store.cloudAsrUrl = etCloudAsrUrl.getText().toString().trim();
+            store.cloudAsrKey = etCloudAsrKey.getText().toString().trim();
+            store.cloudAsrModel = etCloudAsrModel.getText().toString().trim();
+            store.save(this);
+            Toast.makeText(this, store.cloudAsrUrl.isEmpty() ? "✅ ล้างลิงก์แล้ว (กลับไปใช้ Groq Cloud)" : "✅ บันทึกค่า SenseVoice แล้ว!", Toast.LENGTH_SHORT).show();
+        });
+        TextView btnTestAws = makeSecondaryBtn("🧪 ทดสอบเชื่อมต่อ");
+        btnTestAws.setOnClickListener(v -> {
+            String raw = etCloudAsrUrl.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "กรุณาใส่ลิงก์ SenseVoice ก่อนทดสอบครับ", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            store.cloudAsrUrl = raw;
+            store.cloudAsrKey = etCloudAsrKey.getText().toString().trim();
+            store.cloudAsrModel = etCloudAsrModel.getText().toString().trim();
+            store.save(this);
+            String healthUrl = raw.replace("/v1/audio/transcriptions", "/health");
+            if (healthUrl.equals(raw)) {
+                int idx = raw.indexOf("/", 8);
+                healthUrl = (idx > 0 ? raw.substring(0, idx) : raw) + "/health";
+            }
+            final String targetUrl = healthUrl;
+            Toast.makeText(this, "กำลังทดสอบ " + targetUrl + "...", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                long t0 = System.currentTimeMillis();
+                try {
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(targetUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    int codeResp = conn.getResponseCode();
+                    long ms = System.currentTimeMillis() - t0;
+                    runOnUiThread(() -> Toast.makeText(this,
+                        codeResp >= 200 && codeResp < 300 ? "✅ เชื่อมต่อ SenseVoice สำเร็จ! (" + ms + " ms)" : "⚠️ เซิร์ฟเวอร์ตอบกลับ HTTP " + codeResp,
+                        Toast.LENGTH_LONG).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "❌ เชื่อมต่อไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            }).start();
+        });
+        awsRow.addView(btnSaveAws, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        awsRow.addView(btnTestAws, rowLp(0.95f, 6));
+        c1.addView(awsRow, marginTop(8));
         contentHost.addView(c1);
 
         // Card 2: AI Profiles
