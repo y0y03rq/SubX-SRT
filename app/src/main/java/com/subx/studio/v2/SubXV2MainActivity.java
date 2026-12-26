@@ -110,7 +110,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         topBar.setPadding(dp(16), dp(14), dp(16), dp(12));
         topBar.setBackgroundColor(CARD_BG);
         topBar.addView(makeText("SubX Studio Pro", 18, TEXT_MAIN, true), new LinearLayout.LayoutParams(0, -2, 1f));
-        topBar.addView(makeBadge("v2.3.0", EMERALD, EMERALD_DARK_TEXT));
+        topBar.addView(makeBadge("v2.3.1", EMERALD, EMERALD_DARK_TEXT));
         root.addView(topBar);
 
         ScrollView sv = new ScrollView(this);
@@ -195,6 +195,12 @@ public class SubXV2MainActivity extends AppCompatActivity {
         swCloud.setTextColor(TEXT_MAIN); swCloud.setChecked(store.useCloudAsr);
         swCloud.setOnCheckedChangeListener((b, chk) -> { store.useCloudAsr = chk; store.save(this); });
         cfgCard.addView(swCloud, marginTop(8));
+        Switch swGeminiDirect = new Switch(this);
+        swGeminiDirect.setText("✨ แปลตรงด้วย Gemini Live Translate (เสียง → ซับไทยรอบเดียว)");
+        swGeminiDirect.setTextColor(TEXT_MAIN);
+        swGeminiDirect.setChecked(store.useGeminiDirectTranslate);
+        swGeminiDirect.setOnCheckedChangeListener((b, chk) -> { store.useGeminiDirectTranslate = chk; store.save(this); });
+        cfgCard.addView(swGeminiDirect, marginTop(6));
 
         Switch swAutoTr = new Switch(this);
         swAutoTr.setText("🌐 แปลเป็นภาษาไทยอัตโนมัติหลังถอดเสียง");
@@ -440,45 +446,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         // Card 1: Offline & Cloud ASR
         LinearLayout c1 = makeCard();
         c1.addView(makeText("1. 🎙️ ถอดเสียง (Cloud ASR)", 15, TEXT_MAIN, true));
-        boolean ready = SenseVoiceBridge.isModelReady(this);
-        c1.addView(makeText(ready ? "✅ โมเดล SenseVoice INT8 พร้อมใช้งานออฟไลน์" : "⚠️ ยังไม่ได้ดาวน์โหลดโมเดล SenseVoice INT8 (~239 MB)", 12, ready ? EMERALD : Color.parseColor("#F59E0B"), true), marginTop(4));
-        TextView btnDlModel = makeSecondaryBtn(ready ? "ตรวจสอบ / โหลดโมเดล SenseVoice ใหม่" : "⬇ ดาวน์โหลดโมเดล SenseVoice INT8");
-        btnDlModel.setOnClickListener(v -> {
-            LinearLayout dlgBox = new LinearLayout(this);
-            dlgBox.setOrientation(LinearLayout.VERTICAL);
-            dlgBox.setPadding(dp(20), dp(16), dp(20), dp(16));
-            TextView tvSt = makeText("กำลังเชื่อมต่อ HuggingFace เพื่อโหลด SenseVoice INT8 (~228 MB)...", 13, Color.DKGRAY, false);
-            ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            pb.setMax(100); pb.setProgress(0);
-            dlgBox.addView(tvSt);
-            dlgBox.addView(pb, marginTop(10));
-
-            AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("⬇ ดาวน์โหลดโมเดล SenseVoice INT8")
-                .setView(dlgBox)
-                .setCancelable(false)
-                .show();
-
-            new Thread(() -> {
-                try {
-                    V2ModelDownloader.downloadSenseVoiceInt8(this, (pct, msg) -> runOnUiThread(() -> {
-                        pb.setProgress(pct);
-                        tvSt.setText(msg);
-                    }));
-                    runOnUiThread(() -> {
-                        dlg.dismiss();
-                        Toast.makeText(this, "✅ ดาวน์โหลด SenseVoice INT8 สำเร็จ พร้อมใช้งานออฟไลน์!", Toast.LENGTH_LONG).show();
-                        renderCurrentTab();
-                    });
-                } catch (Exception e) {
-                    runOnUiThread(() -> {
-                        dlg.dismiss();
-                        Toast.makeText(this, "❌ ดาวน์โหลดไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    });
-                }
-            }).start();
-        });
-        c1.addView(btnDlModel, marginTop(8));
+        // เอาส่วน SenseVoice Offline ออกแล้ว
         // --- SenseVoice Cloud ASR Section (v2.3.0) ---
         // --- SenseVoice Cloud ASR Section (v2.3.0) ---
         c1.addView(makeText("🎙️ SenseVoice Cloud Endpoint URL (เว้นว่าง = ใช้ Groq):", 12, TEXT_SUB, false), marginTop(12));

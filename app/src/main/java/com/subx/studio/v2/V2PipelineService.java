@@ -134,7 +134,7 @@ public class V2PipelineService extends Service {
                                 "⚡ Groq Cloud ASR ท่อน " + ch + "/" + totCh + "..."));
                         job.asrUsed = "Groq Cloud ASR";
                     } catch (Exception cloudErr) {
-                        updateJob(job, V2Store.STATE_TRANSCRIBING, 25, "สลับเป็น SenseVoice Offline อัตโนมัติ...");
+                        updateJob(job, V2Store.STATE_TRANSCRIBING, 25, "Cloud ASR ผิดพลาด: " + cloudErr.getMessage());
                     }
                 }
                 if (cues == null && !cancelled.get()) {
