@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 
 public class V2AiTranslator {
 
-    private static final Pattern HAS_JP_CHAR = Pattern.compile("[\\u3040-\\u30FF\\u4E00-\\u9FFF]");
+    private static final Pattern HAS_JP_CHAR = Pattern.compile("[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF66-\uFF9F]");
     private static final Pattern ELLIPSIS_ONLY = Pattern.compile("^[\\.。…\\s\\-~—]+$");
 
     public interface ProgressListener {
@@ -161,6 +161,16 @@ public class V2AiTranslator {
                 }
             } catch (Exception ignored) {}
         }
+        // ด่านสุดท้ายกันญี่ปุ่นหลุด: ล้างเครื่องหมายและเศษอักษรญี่ปุ่นที่ปนในประโยคไทย
+        Pattern thPat = Pattern.compile("[\\u0E00-\\u0E7F]");
+        for (SubtitleCue c : cues) {
+            if (c == null || c.translatedText == null) continue;
+            String tr = c.translatedText.replace("「","").replace("」","").replace("『","").replace("』","").replace("。","").replace("、"," ").replace("〜","~");
+            if (thPat.matcher(tr).find() && HAS_JP_CHAR.matcher(tr).find()) {
+                tr = HAS_JP_CHAR.matcher(tr).replaceAll("").replaceAll("\\s{2,}", " ").trim();
+            }
+            c.translatedText = tr.trim();
+        }
         return usedProvider.get();
     }
 
@@ -237,7 +247,10 @@ public class V2AiTranslator {
         body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", sys))));
         body.put("contents", new JSONArray().put(new JSONObject().put("role", "user")
             .put("parts", new JSONArray().put(new JSONObject().put("text", user)))));
-        body.put("generationConfig", new JSONObject().put("temperature", 0.3));
+        body.put("generationConfig", new JSONObject().put("temperature", 0.35));
+        JSONArray sf = new JSONArray();
+        for (String cat : new String[]{"HARM_CATEGORY_HARASSMENT","HARM_CATEGORY_HATE_SPEECH","HARM_CATEGORY_SEXUALLY_EXPLICIT","HARM_CATEGORY_DANGEROUS_CONTENT"}) sf.put(new JSONObject().put("category", cat).put("threshold", "BLOCK_NONE"));
+        body.put("safetySettings", sf);
 
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod("POST");
@@ -252,8 +265,12 @@ public class V2AiTranslator {
         String resp = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
         if (code < 200 || code >= 300) throw new IllegalStateException("Gemini HTTP " + code + ": " + resp);
         JSONObject obj = new JSONObject(resp);
-        return obj.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-            .getJSONArray("parts").getJSONObject(0).getString("text");
+        JSONArray cands = obj.optJSONArray("candidates");
+        if (cands == null || cands.length() == 0) throw new IllegalStateException("GEMINI_BLOCKED");
+        JSONObject cont = cands.getJSONObject(0).optJSONObject("content");
+        JSONArray pArr = cont != null ? cont.optJSONArray("parts") : null;
+        if (pArr == null || pArr.length() == 0) throw new IllegalStateException("GEMINI_BLOCKED");
+        return pArr.getJSONObject(0).optString("text", "");
     }
 
     private static Map<Integer, String> parseNumberedLines(String text) {

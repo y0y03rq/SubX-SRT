@@ -113,12 +113,9 @@ public class V2PipelineService extends Service {
                 SrtAutoRepair.saveCheckpoint(this, job);
             } else if (job.isSrtOnly) {
                 updateJob(job, V2Store.STATE_TRANSLATING, 15, "กำลังอ่านไฟล์ .SRT...");
-                StringBuilder sb = new StringBuilder();
-                try (InputStream is = getContentResolver().openInputStream(uri);
-                     BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-                    String line; while ((line = br.readLine()) != null) sb.append(line).append("\n");
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    job.cues = SrtAutoRepair.safeParseSrt(is);
                 }
-                job.cues = V2Store.parseSrt(sb.toString());
                 job.asrUsed = "SRT Import";
             } else {
                 updateJob(job, V2Store.STATE_TRANSCRIBING, 10, "กำลังถอดเสียง (" + num + "/" + total + ")...");
@@ -138,7 +135,17 @@ public class V2PipelineService extends Service {
                     }
                 }
                 if (cues == null && !cancelled.get()) {
-                    throw new IllegalStateException("Cloud ASR ถอดเสียงไม่สำเร็จ กรุณาเช็ก Endpoint/Key หรือเน็ตแล้วลองใหม่");
+                    V2Store.AiProfile gemFb = store.findProfile("gemini");
+                    if (gemFb != null && gemFb.apiKey != null && !gemFb.apiKey.trim().isEmpty()) {
+                        updateJob(job, V2Store.STATE_TRANSCRIBING, 30, "🛠️ Cloud ASR ล้ม สลับเป็น Gemini Live Translate อัตโนมัติ...");
+                        cues = GeminiDirectTranslateClient.transcribeAndTranslate(this, uri, store, cancelled,
+                            (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING, 30 + (int)((ch * 55.0) / Math.max(1, totCh)), "✨ Gemini Fallback ท่อน " + ch + "/" + totCh + "..."));
+                        job.asrUsed = "Gemini Live (Auto-Fallback)";
+                        job.translatorUsed = "Gemini Live (Auto-Fallback)";
+                        usedGeminiDirect = true;
+                    } else {
+                        throw new IllegalStateException("Cloud ASR ถอดเสียงไม่สำเร็จ กรุณาเช็ก Endpoint/Key หรือเน็ตแล้วลองใหม่");
+                    }
                 }
                 job.cues = cues;
             }

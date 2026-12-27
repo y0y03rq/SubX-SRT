@@ -32,8 +32,10 @@ public class GeminiDirectTranslateClient {
             for (int i = 0; i < chunks.size() && !cancelled.get(); i++) {
                 if (cb != null) cb.onChunkProgress(i + 1, chunks.size());
                 GroqCloudAsrClient.AudioChunk ch = chunks.get(i);
-                List<SubtitleCue> part = callWithRetry(ch.file, model, keys, store, ch.offsetMs);
-                allCues.addAll(part);
+                try {
+                    List<SubtitleCue> part = callWithRetry(ch.file, model, keys, store, ch.offsetMs);
+                    if (part != null && !part.isEmpty()) allCues.addAll(part);
+                } catch (Exception ignored) {}
             }
             SrtAutoRepair.repairCues(allCues);
             return allCues;
@@ -55,6 +57,7 @@ public class GeminiDirectTranslateClient {
                     return callGeminiAudioChunk(audioFile, model, key, store, offsetMs);
                 } catch (Exception e) {
                     lastErr = e;
+                    if (String.valueOf(e.getMessage()).contains("GEMINI_BLOCKED")) throw e;
                     try { Thread.sleep(waits[attempt]); } catch (InterruptedException ignored) {}
                 }
             }
@@ -68,7 +71,8 @@ public class GeminiDirectTranslateClient {
         byte[] audioBytes = readFileBytes(audioFile);
         String b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP);
 
-        String prompt = "ถอดเสียงพูดจากไฟล์เสียงนี้และแปลเป็นภาษาไทยที่ลื่นไหล เป็นธรรมชาติ ตรงบริบทและน้ำเสียง\n"
+        String style = (store.customPrompt != null && !store.customPrompt.trim().isEmpty()) ? store.customPrompt.trim() : V2Store.DEFAULT_PROMPT;
+        String prompt = "ถอดเสียงและแปลเป็นภาษาไทยล้วน 100% ภาษาพูดธรรมชาติ ตรงอารมณ์และบริบทฉาก 18+ ห้ามแปลแข็ง ห้ามมีอักษรญี่ปุ่นหลุด\n" + style + "\n"
             + "ส่งผลลัพธ์กลับมาเป็นรูปแบบ SRT เท่านั้น (เริ่มเวลาที่ 00:00:00,000 ของคลิปนี้) ห้ามใส่คำอธิบายหรือ Markdown\n"
             + (store.sceneContext != null && !store.sceneContext.trim().isEmpty() ? "บริบทเพิ่มเติม: " + store.sceneContext.trim() : "");
 
@@ -80,7 +84,10 @@ public class GeminiDirectTranslateClient {
 
         JSONObject body = new JSONObject();
         body.put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", parts)));
-        body.put("generationConfig", new JSONObject().put("temperature", 0.2));
+        body.put("generationConfig", new JSONObject().put("temperature", 0.25));
+        JSONArray sf = new JSONArray();
+        for (String cat : new String[]{"HARM_CATEGORY_HARASSMENT","HARM_CATEGORY_HATE_SPEECH","HARM_CATEGORY_SEXUALLY_EXPLICIT","HARM_CATEGORY_DANGEROUS_CONTENT"}) sf.put(new JSONObject().put("category", cat).put("threshold", "BLOCK_NONE"));
+        body.put("safetySettings", sf);
 
         String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
@@ -97,8 +104,13 @@ public class GeminiDirectTranslateClient {
         if (code < 200 || code >= 300) throw new IllegalStateException("Gemini Live HTTP " + code + ": " + resp);
 
         JSONObject obj = new JSONObject(resp);
-        String srtText = obj.getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
+        JSONArray cands = obj.optJSONArray("candidates");
+        if (cands == null || cands.length() == 0) throw new IllegalStateException("GEMINI_BLOCKED");
+        JSONObject cont = cands.getJSONObject(0).optJSONObject("content");
+        JSONArray pArr = cont != null ? cont.optJSONArray("parts") : null;
+        if (pArr == null || pArr.length() == 0) throw new IllegalStateException("GEMINI_BLOCKED");
+        String srtText = pArr.getJSONObject(0).optString("text", "");
+        if (srtText.trim().isEmpty()) throw new IllegalStateException("GEMINI_BLOCKED");
         srtText = srtText.replaceAll("```srt|```", "").trim();
 
         List<SubtitleCue> parsed = V2Store.parseSrt(srtText);
