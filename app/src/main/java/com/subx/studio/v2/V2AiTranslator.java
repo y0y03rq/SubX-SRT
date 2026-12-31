@@ -78,9 +78,22 @@ public class V2AiTranslator {
                     if (cancelled.get()) return;
                     try {
                         StringBuilder userMsg = new StringBuilder();
+                        // Include one neighboring cue on each side as context, but only translate
+                        // the numbered cues inside this batch. This keeps speaker references coherent
+                        // without changing cue order or allowing context lines to be re-numbered.
+                        if (start > 0) {
+                            userMsg.append("[CONTEXT PREVIOUS] ")
+                                   .append(cues.get(start - 1).originalText == null ? "" : cues.get(start - 1).originalText.replace("\n", " ").trim())
+                                   .append("\n");
+                        }
                         for (int i = start; i < end; i++) {
                             userMsg.append("[").append(i + 1).append("] ")
-                                   .append(cues.get(i).originalText.replace("\n", " ").trim()).append("\n");
+                                   .append(cues.get(i).originalText == null ? "" : cues.get(i).originalText.replace("\n", " ").trim()).append("\n");
+                        }
+                        if (end < total) {
+                            userMsg.append("[CONTEXT NEXT] ")
+                                   .append(cues.get(end).originalText == null ? "" : cues.get(end).originalText.replace("\n", " ").trim())
+                                   .append("\n");
                         }
                         String reply = null;
                         Exception err1 = null;
@@ -148,10 +161,21 @@ public class V2AiTranslator {
                         "ตรวจเทียบต้นฉบับและซ่อมคำแปล " + bEnd + "/" + total);
                     String reviewed = callProfileWithKeyRotation(repairProf, reviewSys, msg.toString());
                     Map<Integer, String> checked = parseNumberedLines(reviewed);
+                    // Fail closed on malformed/incomplete model output. Never partially shift
+                    // or overwrite a batch when one cue ID is missing or duplicated/garbled.
+                    boolean completeBatch = true;
                     for (int i = b; i < bEnd; i++) {
-                        String candidate = checked.get(i + 1);
-                        if (candidate == null || candidate.trim().isEmpty()) continue;
-                        String clean = candidate.trim();
+                        if (!checked.containsKey(i + 1) || checked.get(i + 1) == null
+                                || checked.get(i + 1).trim().isEmpty()) {
+                            completeBatch = false;
+                            break;
+                        }
+                    }
+                    if (!completeBatch) {
+                        continue;
+                    }
+                    for (int i = b; i < bEnd; i++) {
+                        String clean = checked.get(i + 1).trim();
                         cues.get(i).translatedText = clean.equalsIgnoreCase("[SKIP]")
                             ? "[SKIP]" : ThaiNaturalizerBridge.polish(clean);
                     }
