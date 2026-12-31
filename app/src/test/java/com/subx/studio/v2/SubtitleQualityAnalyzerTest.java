@@ -40,6 +40,14 @@ public class SubtitleQualityAnalyzerTest {
     }
 
     @Test
+    public void repeatedTranslatedTextIsFlagged() {
+        SubtitleCue cue = new SubtitleCue(4, 1000L, 3000L, "Hello", "แฮ็ก... แฮ็ก... แฮ็ก... แฮ็ก...");
+        SubtitleQualityAnalyzer.Report report = SubtitleQualityAnalyzer.analyze(Collections.singletonList(cue));
+        assertEquals(1, report.repeatedText);
+        assertTrue(report.issues.get(0).warnings.contains("ข้อความซ้ำผิดปกติ"));
+    }
+
+    @Test
     public void emptyListHasNeutralScore() {
         SubtitleQualityAnalyzer.Report report = SubtitleQualityAnalyzer.analyze(Collections.emptyList());
         assertEquals(100, report.score);
