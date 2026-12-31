@@ -73,7 +73,9 @@ public class GeminiDirectTranslateClient {
                 String key = rawKey.trim();
                 if (key.isEmpty()) continue;
                 try {
-                    return callGeminiAudioChunk(audioFile, model, key, store, offsetMs);
+                    List<SubtitleCue> result = callGeminiAudioChunk(audioFile, model, key, store, offsetMs);
+                    if (result == null || result.isEmpty()) { lastErr = new IllegalStateException("Gemini ส่งข้อความกลับมาแต่ไม่พบ timecode/SRT ที่อ่านได้"); continue; }
+                    return result;
                 } catch (Exception e) {
                     lastErr = e;
                     if (String.valueOf(e.getMessage()).contains("GEMINI_BLOCKED")) throw e;
@@ -104,7 +106,7 @@ public class GeminiDirectTranslateClient {
         JSONArray parts = new JSONArray();
         parts.put(new JSONObject().put("text", prompt));
         parts.put(new JSONObject().put("inlineData", new JSONObject()
-            .put("mimeType", "audio/mp4")
+            .put("mimeType", audioMimeType(audioFile))
             .put("data", b64)));
 
         JSONObject body = new JSONObject();
@@ -130,21 +132,67 @@ public class GeminiDirectTranslateClient {
 
         JSONObject obj = new JSONObject(resp);
         JSONArray cands = obj.optJSONArray("candidates");
-        if (cands == null || cands.length() == 0) throw new IllegalStateException("GEMINI_BLOCKED");
-        JSONObject cont = cands.getJSONObject(0).optJSONObject("content");
+        if (cands == null || cands.length() == 0) throw new IllegalStateException("Gemini ไม่มี candidate: " + obj.optString("promptFeedback", "ไม่ระบุเหตุผล"));
+        JSONObject candidate = cands.optJSONObject(0);
+        JSONObject cont = candidate != null ? candidate.optJSONObject("content") : null;
         JSONArray pArr = cont != null ? cont.optJSONArray("parts") : null;
-        if (pArr == null || pArr.length() == 0) throw new IllegalStateException("GEMINI_BLOCKED");
-        String srtText = pArr.getJSONObject(0).optString("text", "");
-        if (srtText.trim().isEmpty()) throw new IllegalStateException("GEMINI_BLOCKED");
-        srtText = srtText.replaceAll("```srt|```", "").trim();
-
-        List<SubtitleCue> parsed = V2Store.parseSrt(srtText);
+        StringBuilder responseText = new StringBuilder();
+        if (pArr != null) for (int i = 0; i < pArr.length(); i++) {
+            JSONObject part = pArr.optJSONObject(i);
+            if (part != null) { String piece = part.optString("text", ""); if (!piece.isEmpty()) { if (responseText.length() > 0) responseText.append("\n"); responseText.append(piece); } }
+        }
+        String srtText = responseText.toString().replace("\r", "").trim();
+        if (srtText.isEmpty()) throw new IllegalStateException("Gemini ไม่มีข้อความ (" + (candidate == null ? "ไม่มี content" : candidate.optString("finishReason", "ไม่ระบุเหตุผล")) + ")");
+        List<SubtitleCue> parsed = parseGeminiSrt(srtText);
         for (SubtitleCue c : parsed) {
             c.startMs += offsetMs;
             c.endMs += offsetMs;
             c.translatedText = c.originalText;
         }
         return parsed;
+    }
+
+    private static String audioMimeType(File file) {
+        String name = file == null ? "" : file.getName().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".mp3")) return "audio/mpeg";
+        if (name.endsWith(".wav")) return "audio/wav";
+        if (name.endsWith(".m4a") || name.endsWith(".mp4")) return "audio/mp4";
+        if (name.endsWith(".aac")) return "audio/aac";
+        if (name.endsWith(".ogg") || name.endsWith(".opus")) return "audio/ogg";
+        return "audio/mp4";
+    }
+
+    private static List<SubtitleCue> parseGeminiSrt(String raw) {
+        List<SubtitleCue> out = new ArrayList<>();
+        if (raw == null) return out;
+        String text = raw.replace("\r", "").trim();
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+            "(?m)^\\s*(?:\\d+\\s*)?(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{1,3}|\\d{1,2}:\\d{2}[,.]\\d{1,3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{1,3}|\\d{1,2}:\\d{2}[,.]\\d{1,3})(?:\\s+.*)?$");
+        java.util.regex.Matcher m = pattern.matcher(text);
+        List<Integer> starts = new ArrayList<>(), ends = new ArrayList<>();
+        List<Long> from = new ArrayList<>(), to = new ArrayList<>();
+        while (m.find()) { starts.add(m.start()); ends.add(m.end()); from.add(parseFlexibleTime(m.group(1))); to.add(parseFlexibleTime(m.group(2))); }
+        for (int i = 0; i < starts.size(); i++) {
+            int bodyEnd = i + 1 < starts.size() ? starts.get(i + 1) : text.length();
+            String body = text.substring(ends.get(i), bodyEnd).replaceAll("(?m)^\\s*\\d+\\s*$", "").trim();
+            long st = from.get(i), en = to.get(i);
+            if (!body.isEmpty() && st >= 0 && en > st) out.add(new SubtitleCue(out.size() + 1, st, en, body, ""));
+        }
+        return out;
+    }
+
+    private static long parseFlexibleTime(String value) {
+        try {
+            String[] main = value.replace(',', '.').split(":");
+            long h = 0, min;
+            String secPart;
+            if (main.length == 3) { h = Long.parseLong(main[0]); min = Long.parseLong(main[1]); secPart = main[2]; }
+            else if (main.length == 2) { min = Long.parseLong(main[0]); secPart = main[1]; }
+            else return -1;
+            String[] sec = secPart.split("\\\\.");
+            long millis = sec.length > 1 ? Long.parseLong((sec[1] + "00").substring(0, 3)) : 0;
+            return h * 3600000L + min * 60000L + Long.parseLong(sec[0]) * 1000L + millis;
+        } catch (Exception ignored) { return -1; }
     }
 
     private static byte[] readFileBytes(File f) throws IOException {
