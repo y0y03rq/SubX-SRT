@@ -79,6 +79,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
                 item.statusDetail = item.isSrtOnly ? "รอคิว (แปล .SRT อย่างเดียว)" : "รอคิว";
                 store.jobs.add(0, item);
             }
+            store.saveJobsHistory(this);
             store.notifyChanged();
             Toast.makeText(this, "เพิ่มเข้าคิวแล้ว " + uris.size() + " ไฟล์", Toast.LENGTH_SHORT).show();
         });
@@ -257,6 +258,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         TextView btnDelSel = makeSecondaryBtn("🗑 ลบที่เลือก");
         btnDelSel.setOnClickListener(v -> {
             store.jobs.removeIf(j -> j.selected && !V2Store.STATE_TRANSCRIBING.equals(j.state) && !V2Store.STATE_TRANSLATING.equals(j.state));
+            store.saveJobsHistory(this);
             store.notifyChanged();
         });
 
@@ -304,7 +306,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         }
         if (V2Store.STATE_FAILED.equals(j.state) || V2Store.STATE_CANCELLED.equals(j.state)) {
             TextView bRetry = makeSecondaryBtn("🔄 ลองใหม่ (ส่งกลับเข้าคิว)");
-            bRetry.setOnClickListener(v -> { j.state = V2Store.STATE_QUEUED; j.progress = 0; j.statusDetail = "รอคิว"; store.notifyChanged(); });
+            bRetry.setOnClickListener(v -> { j.state = V2Store.STATE_QUEUED; j.progress = 0; j.statusDetail = "รอคิว"; store.saveJobsHistory(this); store.notifyChanged(); });
             card.addView(bRetry, marginTop(6));
         }
         return card;
