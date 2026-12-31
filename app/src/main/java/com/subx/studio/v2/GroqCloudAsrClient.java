@@ -152,7 +152,14 @@ public class GroqCloudAsrClient {
                     info.offset = 0;
                     info.size = sz;
                     info.presentationTimeUs = Math.max(0L, sampleUs - chunkStartUs);
-                    info.flags = ex.getSampleFlags();
+                    int sampleFlags = ex.getSampleFlags();
+                    info.flags = 0;
+                    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        info.flags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+                    }
+                    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+                        info.flags |= MediaCodec.BUFFER_FLAG_PARTIAL_FRAME;
+                    }
                     mux.writeSampleData(muxTrack, buf, info);
                     chunkBytes += sz;
                     ex.advance();
