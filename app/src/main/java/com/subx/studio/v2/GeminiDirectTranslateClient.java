@@ -99,8 +99,9 @@ public class GeminiDirectTranslateClient {
         String b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP);
 
         String style = (store.customPrompt != null && !store.customPrompt.trim().isEmpty()) ? store.customPrompt.trim() : V2Store.DEFAULT_PROMPT;
-        String prompt = "ถอดเสียงและแปลเป็นภาษาไทยล้วน 100% ภาษาพูดธรรมชาติ ตรงอารมณ์และบริบทฉาก 18+ ห้ามแปลแข็ง ห้ามมีอักษรญี่ปุ่นหลุด\n" + style + "\n"
-            + "ส่งผลลัพธ์กลับมาเป็นรูปแบบ SRT เท่านั้น (เริ่มเวลาที่ 00:00:00,000 ของคลิปนี้) ห้ามใส่คำอธิบายหรือ Markdown\n"
+        String prompt = "ถอดเสียงจากเสียงที่แนบและแปลเป็นภาษาไทย ภาษาพูดธรรมชาติ ตรงความหมายและบริบท ห้ามเดาคำที่ฟังไม่ชัด\n" + style + "\n"
+            + "รูปแบบคำตอบบังคับ: SRT มาตรฐาน ทุกคิวต้องมีเลขลำดับ ตามด้วยเวลา HH:MM:SS,mmm --> HH:MM:SS,mmm และข้อความซับ จากนั้นเว้นบรรทัดก่อนคิวถัดไป\n"
+            + "เวลาเริ่มจาก 00:00:00,000 ของคลิปเสียงนี้ ห้าม Markdown ห้ามคำอธิบาย ห้ามส่งข้อความนอก SRT หากไม่มีคำพูดให้ส่ง SRT ว่าง\n"
             + (store.sceneContext != null && !store.sceneContext.trim().isEmpty() ? "บริบทเพิ่มเติม: " + store.sceneContext.trim() : "");
 
         JSONArray parts = new JSONArray();
@@ -189,7 +190,7 @@ public class GeminiDirectTranslateClient {
             if (main.length == 3) { h = Long.parseLong(main[0]); min = Long.parseLong(main[1]); secPart = main[2]; }
             else if (main.length == 2) { min = Long.parseLong(main[0]); secPart = main[1]; }
             else return -1;
-            String[] sec = secPart.split("\\\\.");
+            String[] sec = secPart.split("\\.");
             long millis = sec.length > 1 ? Long.parseLong((sec[1] + "00").substring(0, 3)) : 0;
             return h * 3600000L + min * 60000L + Long.parseLong(sec[0]) * 1000L + millis;
         } catch (Exception ignored) { return -1; }
