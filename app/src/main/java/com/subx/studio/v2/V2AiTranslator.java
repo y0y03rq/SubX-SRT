@@ -77,6 +77,17 @@ public class V2AiTranslator {
                 futures.add(pool.submit(() -> {
                     if (cancelled.get()) return;
                     try {
+                        boolean batchAlreadyTranslated = true;
+                        for (int i = start; i < end; i++) {
+                            String source = cues.get(i).originalText == null ? "" : cues.get(i).originalText.trim();
+                            String translated = cues.get(i).translatedText == null ? "" : cues.get(i).translatedText.trim();
+                            if (!source.isEmpty() && translated.isEmpty()) { batchAlreadyTranslated = false; break; }
+                        }
+                        if (batchAlreadyTranslated) {
+                            int done = doneCount.addAndGet(end - start);
+                            if (listener != null) listener.onBatch(Math.min(done, total), total, usedProvider.get() + " [Checkpoint]");
+                            return;
+                        }
                         StringBuilder userMsg = new StringBuilder();
                         // Include one neighboring cue on each side as context, but only translate
                         // the numbered cues inside this batch. This keeps speaker references coherent
@@ -242,6 +253,8 @@ public class V2AiTranslator {
                             }
                         }
                     }
+                    if (listener != null) listener.onBatch(Math.min(bEnd, total), total,
+                        "ตรวจซ้ำคำแปล " + bEnd + "/" + total);
                 }
             }
         }
