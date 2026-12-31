@@ -110,6 +110,7 @@ public class V2Store {
     public String defaultExportType = "thai";
     public String defaultPrefix = "TH_";
     public boolean isServiceRunning = false;
+    public volatile boolean isServicePaused = false;
     public float rmsSilenceThreshold = 0.008f;
 
     public static final String DEFAULT_PROMPT =
