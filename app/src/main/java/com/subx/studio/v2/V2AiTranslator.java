@@ -127,7 +127,11 @@ public class V2AiTranslator {
             for (Future<?> f : futures) {
                 try { f.get(); } catch (Exception ignored) {}
             }
-            // ปล่อยให้ Pass 2 ซ่อม Batch ที่ Error อัตโนมัติ
+            // Never continue to QA/export when a translation batch failed: that could
+            // silently produce a partially translated subtitle file.
+            if (firstError.get() != null && !cancelled.get()) {
+                throw firstError.get();
+            }
         } finally {
             pool.shutdownNow();
         }
@@ -245,7 +249,7 @@ public class V2AiTranslator {
     }
 
     private static String safeLine(String value) {
-        return value == null ? "" : value.replace("\\r", " ").replace("\\n", " ").trim();
+        return value == null ? "" : value.replace("\r", " ").replace("\n", " ").trim();
     }
 
     private static Map<Integer, String> requestCompleteBatch(V2Store.AiProfile profile, String system,
@@ -254,7 +258,7 @@ public class V2AiTranslator {
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 String prompt = attempt == 0 ? system : system +
-                    "\\nสำคัญ: คำตอบก่อนหน้าไม่ครบหรือรูปแบบไม่ถูกต้อง กรุณาส่งหมายเลขที่ร้องขอให้ครบทุกหมายเลข โดยหนึ่งหมายเลขต่อหนึ่งบรรทัด";
+                    "\nสำคัญ: คำตอบก่อนหน้าไม่ครบหรือรูปแบบไม่ถูกต้อง กรุณาส่งหมายเลขที่ร้องขอให้ครบทุกหมายเลข โดยหนึ่งหมายเลขต่อหนึ่งบรรทัด";
                 Map<Integer, String> parsed = parseNumberedLines(callProfileWithKeyRotation(profile, prompt, user));
                 boolean complete = true;
                 if (lastId >= firstId) {
