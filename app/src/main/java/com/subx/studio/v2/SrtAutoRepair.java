@@ -18,7 +18,7 @@ public class SrtAutoRepair {
         String raw = new String(bos.toByteArray(), StandardCharsets.UTF_8)
             .replace("\uFEFF", "").replace("\u0000", "").replace("\r\n", "\n").replace("\r", "\n");
         List<SubtitleCue> cues = V2Store.parseSrt(raw);
-        if (cues != null && !cues.isEmpty()) { repairCues(cues); return cues; }
+        if (cues != null && !cues.isEmpty()) return cues;
         List<SubtitleCue> out = new ArrayList<>();
         String[] lines = raw.split("\n");
         int i = 0;
@@ -37,7 +37,6 @@ public class SrtAutoRepair {
                 if (tb.length() > 0) out.add(new SubtitleCue(out.size() + 1, sMs, eMs, tb.toString(), ""));
             } else i++;
         }
-        repairCues(out);
         return out;
     }
 
