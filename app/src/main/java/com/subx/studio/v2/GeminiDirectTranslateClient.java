@@ -28,14 +28,33 @@ public class GeminiDirectTranslateClient {
 
         List<GroqCloudAsrClient.AudioChunk> chunks = GroqCloudAsrClient.extractAudioChunks(ctx, mediaUri, 4 * 60 * 1_000_000L);
         List<SubtitleCue> allCues = new ArrayList<>();
+        List<String> chunkErrors = new ArrayList<>();
         try {
             for (int i = 0; i < chunks.size() && !cancelled.get(); i++) {
-                if (cb != null) cb.onChunkProgress(i + 1, chunks.size());
                 GroqCloudAsrClient.AudioChunk ch = chunks.get(i);
                 try {
                     List<SubtitleCue> part = callWithRetry(ch.file, model, keys, store, ch.offsetMs);
-                    if (part != null && !part.isEmpty()) allCues.addAll(part);
-                } catch (Exception ignored) {}
+                    if (part == null || part.isEmpty()) {
+                        chunkErrors.add("ท่อน " + (i + 1) + ": Gemini ตอบกลับแต่ไม่มีข้อความ SRT");
+                    } else {
+                        allCues.addAll(part);
+                    }
+                } catch (Exception chunkErr) {
+                    String detail = chunkErr.getMessage() == null ? chunkErr.getClass().getSimpleName() : chunkErr.getMessage();
+                    chunkErrors.add("ท่อน " + (i + 1) + ": " + detail);
+                }
+                if (cb != null) cb.onChunkProgress(i + 1, chunks.size());
+                if (cancelled.get()) break;
+            }
+            if (cancelled.get()) return allCues;
+            if (!chunkErrors.isEmpty()) {
+                String detail = chunkErrors.get(0);
+                if (chunkErrors.size() > 1) detail += " (และอีก " + (chunkErrors.size() - 1) + " ท่อน)";
+                throw new IllegalStateException("Gemini Fallback ทำงานไม่ครบ: " + detail
+                    + " — ไม่ส่งออก SRT บางส่วนเพื่อป้องกันซับขาด");
+            }
+            if (allCues.isEmpty()) {
+                throw new IllegalStateException("Gemini Fallback ไม่พบข้อความในทุกท่อน กรุณาตรวจสอบแทร็กเสียง ภาษา และโมเดล");
             }
             SrtAutoRepair.repairCues(allCues);
             return allCues;
@@ -48,7 +67,7 @@ public class GeminiDirectTranslateClient {
 
     private static List<SubtitleCue> callWithRetry(File audioFile, String model, String[] keys, V2Store store, long offsetMs) throws Exception {
         Exception lastErr = null;
-        long[] waits = { 3000L, 6000L, 10000L };
+        long[] waits = { 1500L, 3500L };
         for (int attempt = 0; attempt < waits.length; attempt++) {
             for (String rawKey : keys) {
                 String key = rawKey.trim();
@@ -58,11 +77,17 @@ public class GeminiDirectTranslateClient {
                 } catch (Exception e) {
                     lastErr = e;
                     if (String.valueOf(e.getMessage()).contains("GEMINI_BLOCKED")) throw e;
-                    try { Thread.sleep(waits[attempt]); } catch (InterruptedException ignored) {}
+                }
+            }
+            if (attempt + 1 < waits.length) {
+                try { Thread.sleep(waits[attempt]); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("ยกเลิกการรอ Gemini Retry", interrupted);
                 }
             }
         }
-        throw (lastErr != null ? lastErr : new IllegalStateException("Gemini Live Translate ไม่สำเร็จ"));
+        throw (lastErr != null ? lastErr : new IllegalStateException("Gemini Fallback ไม่สำเร็จ: ไม่พบ API Key ที่ใช้งานได้"));
     }
 
     private static List<SubtitleCue> callGeminiAudioChunk(
