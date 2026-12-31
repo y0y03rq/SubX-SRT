@@ -194,10 +194,19 @@ public class V2PipelineService extends Service {
                 updateJob(job, V2Store.STATE_TRANSLATING, 60, "กำลังแปลเป็นภาษาไทย (2x Parallel)...");
                 updateNotif("แปลภาษาไทย: " + job.displayName, 70);
                 String provider = V2AiTranslator.translateAll(store, job.cues, store.sceneContext, cancelled, paused,
-                    (done, tot, pname) -> {
-                        int pct = 60 + (int) ((done * 35.0) / Math.max(1, tot));
-                        updateJob(job, V2Store.STATE_TRANSLATING, pct, "แปลแล้ว " + done + "/" + tot + " (" + pname + ")");
-                        SrtAutoRepair.saveCheckpoint(this, job);
+                    new V2AiTranslator.ProgressListener() {
+                        @Override public void onBatch(int done, int tot, String pname) {
+                            int pct = 60 + (int) ((done * 35.0) / Math.max(1, tot));
+                            updateJob(job, V2Store.STATE_TRANSLATING, pct, "แปลแล้ว " + done + "/" + tot + " (" + pname + ")");
+                            SrtAutoRepair.saveCheckpoint(V2PipelineService.this, job);
+                        }
+                        @Override public void onQuality(int checked, int repaired, int remainingIssues) {
+                            job.qaCheckedCount = checked;
+                            job.repairedCount = repaired;
+                            job.remainingIssueCount = remainingIssues;
+                            V2Store.get(V2PipelineService.this).saveJobsHistory(V2PipelineService.this);
+                            postNotify();
+                        }
                     });
                 job.translatorUsed = provider;
             }
