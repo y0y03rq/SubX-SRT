@@ -441,7 +441,8 @@ public class SubXV2MainActivity extends AppCompatActivity {
         EditText search = makeInput("ค้นหาในต้นฉบับหรือคำแปล...", "");
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        Runnable refresh = () -> {
+        Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
             list.removeAllViews();
             String query = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
             int shown = 0;
@@ -465,7 +466,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
                         .setPositiveButton("บันทึก", (d, w) -> {
                             c.translatedText = et.getText().toString().trim();
                             store.saveJobsHistory(this);
-                            refresh.run();
+                            refresh[0].run();
                         }).setNegativeButton("ยกเลิก", null).show();
                 });
                 list.addView(row, marginTop(6));
@@ -478,7 +479,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         box.addView(list, marginTop(6));
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        refresh.run();
+        refresh[0].run();
         new AlertDialog.Builder(this).setTitle("👁 ดู/ค้นหา/แก้ซับ: " + j.displayName)
             .setView(sv).setPositiveButton("📤 ส่งออกไฟล์นี้", (d, w) -> showSmartExportDialog(j))
             .setNegativeButton("ปิด", null).show();
