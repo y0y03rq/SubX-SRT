@@ -359,6 +359,9 @@ public class SubXV2MainActivity extends AppCompatActivity {
         String meta = j.cues.size() + " บรรทัด · ASR: " + j.asrUsed + (j.translatorUsed.isEmpty() ? "" : " · แปล: " + j.translatorUsed);
         card.addView(makeText(meta, 12, TEXT_SUB, false), marginTop(4));
         card.addView(makeText("📁 " + j.statusDetail, 11, EMERALD, false), marginTop(2));
+        TextView bReport = makeSecondaryBtn("📊 Translation Quality Report");
+        bReport.setOnClickListener(v -> showQualityReportDialog(j));
+        card.addView(bReport, marginTop(8));
 
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -374,6 +377,66 @@ public class SubXV2MainActivity extends AppCompatActivity {
         btns.addView(bDel, rowLp(0.45f, 6));
         card.addView(btns, marginTop(10));
         return card;
+    }
+
+    private void showQualityReportDialog(V2Store.JobItem job) {
+        int total = job.cues == null ? 0 : job.cues.size();
+        int structuralIssues = 0;
+        for (SubtitleCue cue : job.cues) {
+            String source = cue.originalText == null ? "" : cue.originalText.trim();
+            String translated = cue.translatedText == null ? "" : cue.translatedText.trim();
+            if (!cue.hasValidTiming() || (!source.isEmpty() && (translated.isEmpty() || translated.equalsIgnoreCase("[SKIP]")))) {
+                structuralIssues++;
+            }
+        }
+        int remaining = job.qaCheckedCount > 0 ? job.remainingIssueCount : structuralIssues;
+        int passed = Math.max(0, total - remaining);
+        String qaState = job.qaCheckedCount > 0
+            ? "ตรวจด้วย AI QA แล้ว " + job.qaCheckedCount + "/" + total + " บรรทัด"
+            : "ยังไม่มีผล AI QA สำหรับงานนี้ (แสดงผลตรวจโครงสร้างเบื้องต้น)";
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(14), dp(12), dp(14), dp(12));
+        content.addView(makeText("จำนวนคิวทั้งหมด: " + total, 13, TEXT_MAIN, true));
+        content.addView(makeText("ผ่านเงื่อนไขเบื้องต้น: " + passed, 13, EMERALD, true), marginTop(4));
+        content.addView(makeText("ซ่อมโดย QA: " + job.repairedCount, 13, TEXT_MAIN, true), marginTop(4));
+        content.addView(makeText("ยังมีปัญหาที่ตรวจพบ: " + remaining, 13,
+            remaining > 0 ? Color.parseColor("#FF7B72") : EMERALD, true), marginTop(4));
+        content.addView(makeText(qaState, 11, TEXT_SUB, false), marginTop(4));
+        content.addView(makeText("แตะบรรทัดที่มีปัญหาเพื่อแก้ไขได้ แม้ไม่มีอินเทอร์เน็ต", 11, TEXT_SUB, false), marginTop(8));
+
+        int shown = 0;
+        for (int i = 0; i < total && shown < 150; i++) {
+            SubtitleCue cue = job.cues.get(i);
+            String source = cue.originalText == null ? "" : cue.originalText.trim();
+            String translated = cue.translatedText == null ? "" : cue.translatedText.trim();
+            boolean issue = !cue.hasValidTiming()
+                || (!source.isEmpty() && (translated.isEmpty() || translated.equalsIgnoreCase("[SKIP]")));
+            if (!issue) continue;
+            shown++;
+            LinearLayout row = makeCard();
+            row.addView(makeText("คิว " + cue.cueId + " · " + V2Store.fmtTime(cue.startMs, ",") + " → " + V2Store.fmtTime(cue.endMs, ","), 11, Color.parseColor("#FF7B72"), true));
+            row.addView(makeText("ต้นฉบับ: " + source, 12, TEXT_SUB, false), marginTop(3));
+            row.addView(makeText("คำแปล: " + (translated.isEmpty() ? "(ยังไม่มีคำแปล)" : translated), 13, TEXT_MAIN, false), marginTop(3));
+            row.setOnClickListener(v -> {
+                EditText edit = makeInput("แก้ไขคำแปลภาษาไทย", cue.translatedText);
+                new AlertDialog.Builder(this).setTitle("แก้ไขคิว " + cue.cueId).setView(edit)
+                    .setPositiveButton("บันทึก", (d, which) -> {
+                        cue.translatedText = edit.getText().toString().trim();
+                        store.saveJobsHistory(this);
+                        showQualityReportDialog(job);
+                    }).setNegativeButton("ยกเลิก", null).show();
+            });
+            content.addView(row, marginTop(6));
+        }
+        if (shown == 0) content.addView(makeText("ไม่พบปัญหาเชิงโครงสร้างจากข้อมูลที่ตรวจได้", 12, EMERALD, false), marginTop(10));
+        else if (remaining > shown) content.addView(makeText("แสดงรายการที่ต้องตรวจ 150 รายการแรก", 11, TEXT_SUB, false), marginTop(6));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        new AlertDialog.Builder(this).setTitle("Translation Quality Report")
+            .setView(scroll).setPositiveButton("เปิดตัวแก้ไขซับ", (d, which) -> showQuickPreviewDialog(job))
+            .setNegativeButton("ปิด", null).show();
     }
 
     private void showQuickPreviewDialog(V2Store.JobItem j) {
