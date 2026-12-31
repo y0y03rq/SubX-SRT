@@ -402,13 +402,7 @@ public class V2Store {
             else if ("dual".equals(type)) out = (!orig.isEmpty() && !th.isEmpty()) ? (orig + "\n" + th) : (!th.isEmpty() ? th : orig);
             else out = !th.isEmpty() ? th : orig;
             if (out.isEmpty()) continue;
-            if (!"original".equals(type)) {
-                if (out.matches("^[\\.。…\\s\\-~—_♪♫!！\\?？,、]+$")) continue;
-                if (out.matches("^[\\(\\[（【].*[\\)\\]）】]$")) continue;
-                if (out.contains("ขอบคุณที่รับชม") || out.toLowerCase().contains("thank you for watching")) continue;
-            }
-
-            if ("txt".equalsIgnoreCase(format)) {
+            // Do not heuristically drop subtitle cues during export; preserve source timing and sequence.\n\n            if ("txt".equalsIgnoreCase(format)) {
                 sb.append(out).append("\n");
             } else {
                 if ("srt".equalsIgnoreCase(format)) sb.append(c.cueId > 0 ? c.cueId : idx).append("\n");
