@@ -129,7 +129,7 @@ public class V2AiTranslator {
                         }
                         if (reply == null && fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) {
                             reply = callProfileWithKeyRotation(fallback, sysPrompt, userMsg.toString());
-                            usedProvider.set(fallback.name + " (Fallback)");
+                            usedProvider.set(fallback.name + " (Fallback) [" + fallback.model + "]");
                         }
                         if (reply == null) {
                             throw (err1 != null ? err1 : new IllegalStateException("กรุณาใส่ API Key ในหน้าตั้งค่าก่อนแปลภาษา"));
@@ -167,6 +167,7 @@ public class V2AiTranslator {
             V2Store.AiProfile repairProf = (configuredQa != null && configuredQa.apiKey != null && !configuredQa.apiKey.trim().isEmpty())
                 ? configuredQa : ((fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary);
             if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
+                usedProvider.set(usedProvider.get() + " · QA/Repair: " + repairProf.name + " [" + repairProf.model + "]");
                 final int reviewBatchSize = 20;
                 final String reviewSys =
                     "คุณคือผู้ตรวจแก้คำแปลซับไตเติลภาษาไทยระดับมืออาชีพ ตรวจเทียบข้อความต้นฉบับและคำแปลที่ให้มาแบบบรรทัดต่อบรรทัด " +
@@ -197,7 +198,7 @@ public class V2AiTranslator {
                         msg.append("[บริบทถัดไป] ").append(safeLine(next.originalText)).append("\n");
                     }
                     if (listener != null) listener.onBatch(Math.min(bEnd, total), total,
-                        "ตรวจคุณภาพคำแปล " + bEnd + "/" + total);
+                        "QA/Repair " + repairProf.name + " [" + repairProf.model + "] · " + bEnd + "/" + total);
                     Map<Integer, String> checked = requestCompleteBatch(repairProf, reviewSys, msg.toString(), b + 1, bEnd);
                     if (checked == null) {
                         // Do not mark the batch as passed when the reviewer returned malformed output.
