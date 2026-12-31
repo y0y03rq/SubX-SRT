@@ -108,7 +108,7 @@ public class V2Store {
     public String systemMemory = "";
     public String customPrompt = DEFAULT_PROMPT;
     public String defaultExportType = "thai";
-    public String defaultPrefix = "th_";
+    public String defaultPrefix = "TH_";
     public boolean isServiceRunning = false;
     public float rmsSilenceThreshold = 0.008f;
 
@@ -185,7 +185,8 @@ public class V2Store {
         systemMemory = sp.getString("systemMemory", "");
         customPrompt = sp.getString("customPrompt", DEFAULT_PROMPT);
         defaultExportType = sp.getString("defaultExportType", "thai");
-        defaultPrefix = sp.getString("defaultPrefix", "th_");
+        defaultPrefix = sp.getString("defaultPrefix", "TH_");
+        if ("th_".equals(defaultPrefix)) defaultPrefix = "TH_";
 
         profiles.clear();
         String pJson = sp.getString("profilesJson", "");
