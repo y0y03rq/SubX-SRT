@@ -502,10 +502,14 @@ public class SubXV2MainActivity extends AppCompatActivity {
 
         ScrollView outer = new ScrollView(this);
         outer.addView(content);
-        new AlertDialog.Builder(this).setTitle("Translation Quality Report")
-            .setView(outer, -1, dp(560))
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Translation Quality Report")
+            .setView(outer)
             .setPositiveButton("เปิดตัวแก้ไขซับ", (d, which) -> showQuickPreviewDialog(job))
-            .setNegativeButton("ปิด", null).show();
+            .setNegativeButton("ปิด", null).create();
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) dialog.getWindow().setLayout(-1, dp(560));
+        });
+        dialog.show();
     }
 
     private String compactReportText(String value, int maxChars) {
