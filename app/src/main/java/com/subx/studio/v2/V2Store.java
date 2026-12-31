@@ -394,12 +394,14 @@ public class V2Store {
         for (SubtitleCue c : cues) {
             String orig = c.originalText != null ? c.originalText.trim() : "";
             String th = c.translatedText != null ? c.translatedText.trim() : "";
+            // [SKIP] is a translation instruction, not permission to delete the subtitle cue.
+            // Preserve the source text and original cue ID/timestamps when no Thai line is available.
+            if (th.equalsIgnoreCase("[SKIP]")) th = "";
             String out;
             if ("original".equals(type)) out = !orig.isEmpty() ? orig : th;
             else if ("dual".equals(type)) out = (!orig.isEmpty() && !th.isEmpty()) ? (orig + "\n" + th) : (!th.isEmpty() ? th : orig);
             else out = !th.isEmpty() ? th : orig;
             if (out.isEmpty()) continue;
-            if (th.equalsIgnoreCase("[SKIP]") || out.equalsIgnoreCase("[SKIP]")) continue;
             if (!"original".equals(type)) {
                 if (out.matches("^[\\.。…\\s\\-~—_♪♫!！\\?？,、]+$")) continue;
                 if (out.matches("^[\\(\\[（【].*[\\)\\]）】]$")) continue;
@@ -409,7 +411,8 @@ public class V2Store {
             if ("txt".equalsIgnoreCase(format)) {
                 sb.append(out).append("\n");
             } else {
-                if ("srt".equalsIgnoreCase(format)) sb.append(idx++).append("\n");
+                if ("srt".equalsIgnoreCase(format)) sb.append(c.cueId > 0 ? c.cueId : idx).append("\n");
+                idx++;
                 String sep = "vtt".equalsIgnoreCase(format) ? "." : ",";
                 sb.append(fmtTime(c.startMs, sep)).append(" --> ").append(fmtTime(c.endMs, sep)).append("\n")
                   .append(out).append("\n\n");
@@ -442,7 +445,17 @@ public class V2Store {
                 if (txt.length() > 0) txt.append("\n");
                 txt.append(lines[i].trim());
             }
-            if (txt.length() > 0) list.add(new SubtitleCue(idx++, st, en, txt.toString(), ""));
+            if (txt.length() > 0) {
+                int cueId = idx;
+                if (arrowLine > 0) {
+                    try {
+                        String possibleId = lines[arrowLine - 1].trim();
+                        if (possibleId.matches("\\d+")) cueId = Integer.parseInt(possibleId);
+                    } catch (Exception ignored) {}
+                }
+                list.add(new SubtitleCue(cueId, st, en, txt.toString(), ""));
+                idx++;
+            }
         }
         return list;
     }
