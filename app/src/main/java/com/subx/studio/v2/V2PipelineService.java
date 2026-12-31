@@ -36,11 +36,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class V2PipelineService extends Service {
     public static final String ACTION_START = "com.subx.studio.v2.START";
     public static final String ACTION_CANCEL = "com.subx.studio.v2.CANCEL";
+    public static final String ACTION_PAUSE = "com.subx.studio.v2.PAUSE";
+    public static final String ACTION_RESUME = "com.subx.studio.v2.RESUME";
     private static final String CH_ID = "subx_v2_channel";
     private static final int NOTIF_ID = 2026;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final AtomicBoolean paused = new AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -48,8 +51,24 @@ public class V2PipelineService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String act = intent != null ? intent.getAction() : null;
+        V2Store store = V2Store.get(this);
+        if (ACTION_PAUSE.equals(act)) {
+            paused.set(true);
+            store.isServicePaused = true;
+            postNotify();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_RESUME.equals(act)) {
+            paused.set(false);
+            store.isServicePaused = false;
+            postNotify();
+            return START_NOT_STICKY;
+        }
         if (ACTION_CANCEL.equals(act)) {
             cancelled.set(true);
+            paused.set(false);
+            store.isServicePaused = false;
+            postNotify();
             return START_NOT_STICKY;
         }
         startForegroundSafe("กำลังเตรียมรันคิว SubX Studio...", 0);
@@ -61,6 +80,8 @@ public class V2PipelineService extends Service {
         V2Store store = V2Store.get(this);
         if (store.isServiceRunning) return;
         cancelled.set(false);
+        paused.set(false);
+        store.isServicePaused = false;
         store.isServiceRunning = true;
         postNotify();
 
@@ -77,6 +98,7 @@ public class V2PipelineService extends Service {
                     processSingleJob(store, pending.get(i), i + 1, pending.size());
                 }
             } finally {
+                store.isServicePaused = false;
                 store.isServiceRunning = false;
                 postNotify();
                 if (wl != null && wl.isHeld()) wl.release();
@@ -88,6 +110,7 @@ public class V2PipelineService extends Service {
 
     private void processSingleJob(V2Store store, V2Store.JobItem job, int num, int total) {
         try {
+            awaitIfPaused();
             Uri uri = Uri.parse(job.uriString);
             boolean skippedAsrFromCkpt = false;
             boolean usedGeminiDirect = false;
@@ -139,7 +162,7 @@ public class V2PipelineService extends Service {
                     if (gemFb != null && gemFb.apiKey != null && !gemFb.apiKey.trim().isEmpty()) {
                         updateJob(job, V2Store.STATE_TRANSCRIBING, 30, "🛠️ Cloud ASR ล้ม สลับเป็น Gemini Live Translate อัตโนมัติ...");
                         cues = GeminiDirectTranslateClient.transcribeAndTranslate(this, uri, store, cancelled,
-                            (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING, 30 + (int)((ch * 55.0) / Math.max(1, totCh)), "✨ Gemini Fallback ท่อน " + ch + "/" + totCh + "..."));
+                            (ch, totCh) -> { awaitIfPaused(); updateJob(job, V2Store.STATE_TRANSCRIBING, 30 + (int)((ch * 55.0) / Math.max(1, totCh)), "✨ Gemini Fallback ท่อน " + ch + "/" + totCh + "..."); });
                         job.asrUsed = "Gemini Live (Auto-Fallback)";
                         job.translatorUsed = "Gemini Live (Auto-Fallback)";
                         usedGeminiDirect = true;
@@ -170,7 +193,7 @@ public class V2PipelineService extends Service {
             if (!usedGeminiDirect && (store.autoTranslate || job.isSrtOnly)) {
                 updateJob(job, V2Store.STATE_TRANSLATING, 60, "กำลังแปลเป็นภาษาไทย (2x Parallel)...");
                 updateNotif("แปลภาษาไทย: " + job.displayName, 70);
-                String provider = V2AiTranslator.translateAll(store, job.cues, store.sceneContext, cancelled,
+                String provider = V2AiTranslator.translateAll(store, job.cues, store.sceneContext, cancelled, paused,
                     (done, tot, pname) -> {
                         int pct = 60 + (int) ((done * 35.0) / Math.max(1, tot));
                         updateJob(job, V2Store.STATE_TRANSLATING, pct, "แปลแล้ว " + done + "/" + tot + " (" + pname + ")");
@@ -240,6 +263,7 @@ public class V2PipelineService extends Service {
             boolean inputDone = false, outputDone = false;
 
             while (!outputDone && !cancelled.get()) {
+                awaitIfPaused();
                 if (!inputDone) {
                     int inIdx = codec.dequeueInputBuffer(10_000);
                     if (inIdx >= 0) {
@@ -325,6 +349,17 @@ public class V2PipelineService extends Service {
         } finally {
             try { if (codec != null) { codec.stop(); codec.release(); } } catch (Exception ignored) {}
             try { extractor.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void awaitIfPaused() {
+        while (paused.get() && !cancelled.get()) {
+            try { Thread.sleep(250L); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                cancelled.set(true);
+                return;
+            }
         }
     }
 
