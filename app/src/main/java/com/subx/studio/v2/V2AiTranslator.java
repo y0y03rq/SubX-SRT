@@ -158,16 +158,8 @@ public class V2AiTranslator {
                 }
             }
         }
-        // ด่านสุดท้ายกันญี่ปุ่นหลุด: ล้างเครื่องหมายและเศษอักษรญี่ปุ่นที่ปนในประโยคไทย
-        Pattern thPat = Pattern.compile("[\\u0E00-\\u0E7F]");
-        for (SubtitleCue c : cues) {
-            if (c == null || c.translatedText == null) continue;
-            String tr = c.translatedText.replace("「","").replace("」","").replace("『","").replace("』","").replace("。","").replace("、"," ").replace("〜","~");
-            if (thPat.matcher(tr).find() && HAS_JP_CHAR.matcher(tr).find()) {
-                tr = HAS_JP_CHAR.matcher(tr).replaceAll("").replaceAll("\\s{2,}", " ").trim();
-            }
-            c.translatedText = tr.trim();
-        }
+        // ไม่ลบอักษรต่างภาษาแบบทิ้งดื้อ ๆ เพราะอาจทำให้ชื่อเฉพาะหรือความหมายหาย
+        // การแก้คำแปลต้องอาศัยการเทียบต้นฉบับใน Pass 2 เท่านั้น
         return usedProvider.get();
     }
 
