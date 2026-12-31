@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 public final class SubtitleQualityAnalyzer {
     private static final int MAX_LINE_CODE_POINTS = 42;
     private static final int MAX_LINES = 2;
-    private static final Pattern REPEATED_TEXT = Pattern.compile("(.{2,24})\\\\1{2,}");
+    private static final Pattern REPEATED_TEXT = Pattern.compile("(.{2,24})\\1{2,}");
 
     private SubtitleQualityAnalyzer() {}
 
@@ -74,7 +74,7 @@ public final class SubtitleQualityAnalyzer {
                     warnings.add("ยังไม่มีคำแปล");
                 }
                 String text = translated.isEmpty() || "[SKIP]".equalsIgnoreCase(translated) ? source : translated;
-                String[] lines = text.split("\\\\R", -1);
+                String[] lines = text.split("\\R", -1);
                 if (lines.length > MAX_LINES) {
                     tooMany++;
                     penalty += 4;
@@ -107,7 +107,7 @@ public final class SubtitleQualityAnalyzer {
     private static boolean hasObviousRepetition(String value) {
         // Ignore whitespace and punctuation so "คำ... คำ... คำ..." is detectable.
         String compact = value.toLowerCase(java.util.Locale.ROOT)
-                .replaceAll("[\\\\p{Punct}\\\\p{P}\\\\p{Z}\\\\s…]+", "");
+                .replaceAll("[\\p{Punct}\\p{P}\\p{Z}\\s…]+", "");
         return compact.length() >= 6 && REPEATED_TEXT.matcher(compact).find();
     }
 }
