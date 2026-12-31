@@ -212,8 +212,7 @@ public class V2AiTranslator {
                             "คุณคือผู้ตรวจสอบคำแปลภาษาไทยรอบสุดท้าย ตรวจว่าคำแปลหลังซ่อมตรงกับต้นฉบับครบถ้วนหรือไม่ " +
                             "แก้เฉพาะเมื่อยังมีความหมายผิด คำสำคัญตกหล่น หรือภาษาไทยไม่เป็นธรรมชาติ ห้ามแต่งหรือเพิ่มข้อมูล " +
                             "ตอบทุกหมายเลขที่ได้รับให้ครบในรูปแบบ [หมายเลข] คำแปลภาษาไทย หนึ่งบรรทัดต่อหมายเลข ห้ามคำอธิบาย";
-                        Map<Integer, String> verified = requestCompleteBatch(repairProf, verifySys, verifyMsg.toString(),
-                            changedFirstId(verifyMsg), -1);
+                        Map<Integer, String> verified = requestCompleteBatch(repairProf, verifySys, verifyMsg.toString(), 1, -1);
                         if (verified == null) {
                             for (int i = b; i < bEnd; i++) {
                                 if (!repaired.get(i + 1).equals(beforeRepair.get(i + 1))) {
@@ -249,18 +248,13 @@ public class V2AiTranslator {
         return value == null ? "" : value.replace("\\r", " ").replace("\\n", " ").trim();
     }
 
-    private static int changedFirstId(StringBuilder ignored) {
-        // The caller uses global cue IDs; this placeholder is never used to infer IDs.
-        return 1;
-    }
-
     private static Map<Integer, String> requestCompleteBatch(V2Store.AiProfile profile, String system,
             String user, int firstId, int lastId) throws Exception {
         Exception lastError = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 String prompt = attempt == 0 ? system : system +
-                    "\\nВАЖНО: предыдущий ответ был неполным или некорректным. Верни строго все запрошенные номера, по одному на строку.";
+                    "\\nสำคัญ: คำตอบก่อนหน้าไม่ครบหรือรูปแบบไม่ถูกต้อง กรุณาส่งหมายเลขที่ร้องขอให้ครบทุกหมายเลข โดยหนึ่งหมายเลขต่อหนึ่งบรรทัด";
                 Map<Integer, String> parsed = parseNumberedLines(callProfileWithKeyRotation(profile, prompt, user));
                 boolean complete = true;
                 if (lastId >= firstId) {
