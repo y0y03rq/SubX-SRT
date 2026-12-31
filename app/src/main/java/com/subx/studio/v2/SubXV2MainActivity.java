@@ -532,6 +532,33 @@ public class SubXV2MainActivity extends AppCompatActivity {
             c2.addView(row, marginTop(8));
         }
 
+        c2.addView(makeText("โมเดลตรวจคุณภาพ / ซ่อมคำแปล (QA & Repair):", 12, TEXT_SUB, false), marginTop(12));
+        String[] qaLabels = new String[store.profiles.size()];
+        String[] qaIds = new String[store.profiles.size()];
+        int selectedQa = 0;
+        for (int i = 0; i < store.profiles.size(); i++) {
+            V2Store.AiProfile profile = store.profiles.get(i);
+            qaIds[i] = profile.id;
+            qaLabels[i] = profile.name + (profile.apiKey == null || profile.apiKey.trim().isEmpty() ? " · ยังไม่ใส่ Key" : "");
+            if (profile.id.equals(store.qaProfileId)) selectedQa = i;
+        }
+        Spinner spQaProfile = new Spinner(this);
+        spQaProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, qaLabels));
+        spQaProfile.setSelection(selectedQa);
+        spQaProfile.setBackgroundResource(R.drawable.bg_v2_input);
+        spQaProfile.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < qaIds.length && !qaIds[position].equals(store.qaProfileId)) {
+                    store.qaProfileId = qaIds[position];
+                    store.save(SubXV2MainActivity.this);
+                    Toast.makeText(SubXV2MainActivity.this, "ตั้งค่าโมเดล QA / Repair แล้ว", Toast.LENGTH_SHORT).show();
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        c2.addView(spQaProfile, marginTop(4));
+        c2.addView(makeText("หากโมเดล QA ไม่มี Key ระบบจะใช้โมเดลสำรอง แล้วจึงใช้โมเดลหลัก", 11, TEXT_SUB, false), marginTop(3));
+
         LinearLayout pActions = new LinearLayout(this); pActions.setOrientation(LinearLayout.HORIZONTAL);
         TextView btnAddCustom = makePrimaryBtn("+ เพิ่ม Custom AI");
         btnAddCustom.setOnClickListener(v -> {
