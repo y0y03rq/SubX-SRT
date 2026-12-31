@@ -26,7 +26,7 @@ public class GeminiDirectTranslateClient {
         String model = (gem.model == null || gem.model.trim().isEmpty()) ? "gemini-3.5-flash-lite" : gem.model.trim();
         String[] keys = gem.apiKey.split(",");
 
-        List<GroqCloudAsrClient.AudioChunk> chunks = GroqCloudAsrClient.extractAudioChunks(ctx, mediaUri, 4 * 60 * 1_000_000L);
+        List<GroqCloudAsrClient.AudioChunk> chunks = GroqCloudAsrClient.extractAudioChunks(ctx, mediaUri, 60 * 1_000_000L);
         List<SubtitleCue> allCues = new ArrayList<>();
         List<String> chunkErrors = new ArrayList<>();
         try {
@@ -112,7 +112,7 @@ public class GeminiDirectTranslateClient {
 
         JSONObject body = new JSONObject();
         body.put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", parts)));
-        body.put("generationConfig", new JSONObject().put("temperature", 0.25));
+        body.put("generationConfig", new JSONObject().put("temperature", 0.1).put("maxOutputTokens", 8192));
         JSONArray sf = new JSONArray();
         for (String cat : new String[]{"HARM_CATEGORY_HARASSMENT","HARM_CATEGORY_HATE_SPEECH","HARM_CATEGORY_SEXUALLY_EXPLICIT","HARM_CATEGORY_DANGEROUS_CONTENT"}) sf.put(new JSONObject().put("category", cat).put("threshold", "BLOCK_NONE"));
         body.put("safetySettings", sf);
@@ -143,7 +143,7 @@ public class GeminiDirectTranslateClient {
             if (part != null) { String piece = part.optString("text", ""); if (!piece.isEmpty()) { if (responseText.length() > 0) responseText.append("\n"); responseText.append(piece); } }
         }
         String srtText = responseText.toString().replace("\r", "").trim();
-        if (srtText.isEmpty()) throw new IllegalStateException("Gemini ไม่มีข้อความ (" + (candidate == null ? "ไม่มี content" : candidate.optString("finishReason", "ไม่ระบุเหตุผล")) + ")");
+        if (srtText.isEmpty()) throw new IllegalStateException("Gemini ไม่มีข้อความ (finishReason=" + (candidate == null ? "ไม่มี content" : candidate.optString("finishReason", "ไม่ระบุเหตุผล")) + ", model=" + model + ")");
         List<SubtitleCue> parsed = parseGeminiSrt(srtText);
         for (SubtitleCue c : parsed) {
             c.startMs += offsetMs;
