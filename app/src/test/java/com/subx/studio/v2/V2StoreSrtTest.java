@@ -41,7 +41,7 @@ public class V2StoreSrtTest {
         String output = V2Store.buildSubtitleText(cues, "thai", "srt");
         assertTrue(output.contains("7\n00:00:01,000 --> 00:00:02,000\nHello there"));
         assertTrue(output.contains("9\n00:00:02,500 --> 00:00:03,250\nลาก่อน"));
-        assertEquals(2, output.split("-->").length);
+        assertEquals(3, output.split("-->").length);
     }
 
     @Test
