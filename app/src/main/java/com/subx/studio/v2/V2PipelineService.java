@@ -156,8 +156,8 @@ public class V2PipelineService extends Service {
             }
 
             int rawCount = (job.cues != null) ? job.cues.size() : 0;
-            job.cues = AsrPostFilter.clean(job.cues, store.sourceLanguage);
-            if (rawCount > job.cues.size()) {
+            if (!job.isSrtOnly) job.cues = AsrPostFilter.clean(job.cues, store.sourceLanguage);
+            if (!job.isSrtOnly && rawCount > job.cues.size()) {
                 updateJob(job, V2Store.STATE_TRANSCRIBING, 58,
                     "กรองซับหลอนออก " + (rawCount - job.cues.size()) + " บรรทัด (เหลือ " + job.cues.size() + " คิว)");
             }
@@ -185,7 +185,7 @@ public class V2PipelineService extends Service {
 
             String base = job.displayName.replaceAll("\\.[^.]+$", "").replaceAll("[\\\\/:*?\"<>|]", "_");
             String outName = store.defaultPrefix + base + ".srt";
-            SrtAutoRepair.repairCues(job.cues);
+            if (!job.isSrtOnly) SrtAutoRepair.repairCues(job.cues);
             String srt = V2Store.buildSubtitleText(job.cues, store.defaultExportType, "srt");
             String savedPath = V2Store.saveTextToDownloads(this, "SubX_SRT", outName, "application/x-subrip", srt);
 
