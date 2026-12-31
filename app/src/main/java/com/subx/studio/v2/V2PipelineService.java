@@ -174,6 +174,7 @@ public class V2PipelineService extends Service {
                     (done, tot, pname) -> {
                         int pct = 60 + (int) ((done * 35.0) / Math.max(1, tot));
                         updateJob(job, V2Store.STATE_TRANSLATING, pct, "แปลแล้ว " + done + "/" + tot + " (" + pname + ")");
+                        SrtAutoRepair.saveCheckpoint(this, job);
                     });
                 job.translatorUsed = provider;
             }
