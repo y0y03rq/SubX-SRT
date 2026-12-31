@@ -34,7 +34,16 @@ public class SrtAutoRepair {
                     if (tb.length() > 0) tb.append("\n");
                     tb.append(l); i++;
                 }
-                if (tb.length() > 0) out.add(new SubtitleCue(out.size() + 1, sMs, eMs, tb.toString(), ""));
+                if (tb.length() > 0) {
+                    int cueId = out.size() + 1;
+                    if (i > 0) {
+                        try {
+                            String possibleId = lines[i - 1].trim();
+                            if (possibleId.matches("^\\d+$")) cueId = Integer.parseInt(possibleId);
+                        } catch (Exception ignored) {}
+                    }
+                    out.add(new SubtitleCue(cueId, sMs, eMs, tb.toString(), ""));
+                }
             } else i++;
         }
         return out;
