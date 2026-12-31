@@ -269,7 +269,14 @@ public class SubtitleBurnInEngine {
                     aInfo.offset = 0;
                     aInfo.size = sz;
                     aInfo.presentationTimeUs = audioExtractor.getSampleTime();
-                    aInfo.flags = audioExtractor.getSampleFlags();
+                    int sampleFlags = audioExtractor.getSampleFlags();
+                    aInfo.flags = 0;
+                    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        aInfo.flags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+                    }
+                    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+                        aInfo.flags |= MediaCodec.BUFFER_FLAG_PARTIAL_FRAME;
+                    }
                     muxer.writeSampleData(muxAudioTrack, audioBuf, aInfo);
                     audioExtractor.advance();
                 }
