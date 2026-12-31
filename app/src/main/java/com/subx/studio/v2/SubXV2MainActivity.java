@@ -390,7 +390,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
             }
         }
         int remaining = job.qaCheckedCount > 0 ? job.remainingIssueCount : structuralIssues;
-        int passed = Math.max(0, total - remaining);
+        int passed = Math.max(0, (job.qaCheckedCount > 0 ? job.qaCheckedCount : total) - remaining);
         String qaState = job.qaCheckedCount > 0
             ? "ตรวจด้วย AI QA แล้ว " + job.qaCheckedCount + "/" + total + " บรรทัด"
             : "ยังไม่มีผล AI QA สำหรับงานนี้ (แสดงผลตรวจโครงสร้างเบื้องต้น)";
@@ -400,7 +400,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
         content.addView(makeText("จำนวนคิวทั้งหมด: " + total, 13, TEXT_MAIN, true));
         content.addView(makeText("ผ่านเงื่อนไขเบื้องต้น: " + passed, 13, EMERALD, true), marginTop(4));
         content.addView(makeText("ซ่อมโดย QA: " + job.repairedCount, 13, TEXT_MAIN, true), marginTop(4));
-        content.addView(makeText("ยังมีปัญหาที่ตรวจพบ: " + remaining, 13,
+        content.addView(makeText("ปัญหาเชิงโครงสร้างที่ยังตรวจพบ: " + remaining, 13,
             remaining > 0 ? Color.parseColor("#FF7B72") : EMERALD, true), marginTop(4));
         content.addView(makeText(qaState, 11, TEXT_SUB, false), marginTop(4));
         content.addView(makeText("แตะบรรทัดที่มีปัญหาเพื่อแก้ไขได้ แม้ไม่มีอินเทอร์เน็ต", 11, TEXT_SUB, false), marginTop(8));
