@@ -139,7 +139,9 @@ public class V2AiTranslator {
         // Pass 2: ตรวจทุกบรรทัดเทียบต้นฉบับ ไม่จำกัดแค่บรรทัดว่างหรือมีอักษรต่างภาษา
         // แบ่งชุดเล็กเพื่อรักษาการจับคู่หมายเลข และซ่อมเฉพาะเมื่อโมเดลตรวจพบความผิดพลาด
         if (!cancelled.get()) {
-            V2Store.AiProfile repairProf = (fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary;
+            V2Store.AiProfile configuredQa = store.findProfile(store.qaProfileId);
+            V2Store.AiProfile repairProf = (configuredQa != null && configuredQa.apiKey != null && !configuredQa.apiKey.trim().isEmpty())
+                ? configuredQa : ((fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary);
             if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
                 final int reviewBatchSize = 20;
                 final String reviewSys =
