@@ -248,6 +248,16 @@ public class SubXV2MainActivity extends AppCompatActivity {
             svc.setAction(V2PipelineService.ACTION_START);
             ContextCompat.startForegroundService(this, svc);
         });
+        TextView btnPause = makeSecondaryBtn(store.isServicePaused ? "▶ ทำต่อ" : "⏸ พักงาน");
+        btnPause.setOnClickListener(v -> {
+            if (!store.isServiceRunning) {
+                Toast.makeText(this, "ยังไม่มีงานที่กำลังทำงาน", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Intent svc = new Intent(this, V2PipelineService.class);
+            svc.setAction(store.isServicePaused ? V2PipelineService.ACTION_RESUME : V2PipelineService.ACTION_PAUSE);
+            startService(svc);
+        });
         TextView btnCancel = makeDangerBtn("■ ยกเลิก");
         btnCancel.setOnClickListener(v -> {
             Intent svc = new Intent(this, V2PipelineService.class);
@@ -262,9 +272,10 @@ public class SubXV2MainActivity extends AppCompatActivity {
             store.notifyChanged();
         });
 
-        actionRow.addView(btnStart, new LinearLayout.LayoutParams(0, -2, 1.4f));
-        actionRow.addView(btnCancel, rowLp(0.9f, 6));
-        actionRow.addView(btnDelSel, rowLp(1.0f, 6));
+        actionRow.addView(btnStart, new LinearLayout.LayoutParams(0, -2, 1.3f));
+        actionRow.addView(btnPause, rowLp(0.9f, 6));
+        actionRow.addView(btnCancel, rowLp(0.8f, 6));
+        actionRow.addView(btnDelSel, rowLp(0.9f, 6));
         contentHost.addView(actionRow, marginTop(12));
 
         CheckBox cbAll = new CheckBox(this);
