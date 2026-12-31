@@ -157,17 +157,20 @@ public class V2PipelineService extends Service {
                         updateJob(job, V2Store.STATE_TRANSCRIBING, 25, "Cloud ASR ผิดพลาด: " + cloudErr.getMessage());
                     }
                 }
-                if (cues == null && !cancelled.get()) {
+                // An HTTP-success response can still contain zero segments. Treat that as an
+                // empty ASR result, not as proof that the source file has no speech.
+                if ((cues == null || cues.isEmpty()) && !cancelled.get()) {
                     V2Store.AiProfile gemFb = store.findProfile("gemini");
                     if (gemFb != null && gemFb.apiKey != null && !gemFb.apiKey.trim().isEmpty()) {
-                        updateJob(job, V2Store.STATE_TRANSCRIBING, 30, "🛠️ Cloud ASR ล้ม สลับเป็น Gemini Live Translate อัตโนมัติ...");
+                        updateJob(job, V2Store.STATE_TRANSCRIBING, 30,
+                            "⚠️ Cloud ASR ไม่ส่งข้อความ สลับไปลอง Gemini อัตโนมัติ...");
                         cues = GeminiDirectTranslateClient.transcribeAndTranslate(this, uri, store, cancelled,
                             (ch, totCh) -> { awaitIfPaused(); updateJob(job, V2Store.STATE_TRANSCRIBING, 30 + (int)((ch * 55.0) / Math.max(1, totCh)), "✨ Gemini Fallback ท่อน " + ch + "/" + totCh + "..."); });
                         job.asrUsed = "Gemini Live (Auto-Fallback)";
                         job.translatorUsed = "Gemini Live (Auto-Fallback)";
                         usedGeminiDirect = true;
                     } else {
-                        throw new IllegalStateException("Cloud ASR ถอดเสียงไม่สำเร็จ กรุณาเช็ก Endpoint/Key หรือเน็ตแล้วลองใหม่");
+                        throw new IllegalStateException("Cloud ASR ส่งผลลัพธ์ว่าง (0 segments) — ยังสรุปไม่ได้ว่าไฟล์ไม่มีเสียงพูด กรุณาลองเปลี่ยนโมเดล/ภาษา หรือเลือก Gemini Fallback");
                     }
                 }
                 job.cues = cues;
@@ -178,14 +181,24 @@ public class V2PipelineService extends Service {
                 return;
             }
 
-            int rawCount = (job.cues != null) ? job.cues.size() : 0;
-            if (!job.isSrtOnly) job.cues = AsrPostFilter.clean(job.cues, store.sourceLanguage);
+            List<SubtitleCue> rawAsrCues = job.cues == null
+                ? new ArrayList<>() : new ArrayList<>(job.cues);
+            int rawCount = rawAsrCues.size();
+            if (!job.isSrtOnly) job.cues = AsrPostFilter.clean(rawAsrCues, store.sourceLanguage);
             if (!job.isSrtOnly && rawCount > job.cues.size()) {
                 updateJob(job, V2Store.STATE_TRANSCRIBING, 58,
-                    "กรองซับหลอนออก " + (rawCount - job.cues.size()) + " บรรทัด (เหลือ " + job.cues.size() + " คิว)");
+                    "กรองข้อความที่อาจเป็นเสียงรบกวน " + (rawCount - job.cues.size()) + " บรรทัด (เหลือ " + job.cues.size() + " คิว)");
+            }
+            // Never discard every ASR segment silently: an aggressive post-filter can
+            // mistake short real dialogue for hallucination. Keep the raw transcript for review.
+            if (!job.isSrtOnly && rawCount > 0 && (job.cues == null || job.cues.isEmpty())) {
+                job.cues = rawAsrCues;
+                updateJob(job, V2Store.STATE_TRANSCRIBING, 58,
+                    "⚠️ ตัวกรองเกินความเข้มงวด จึงเก็บผล ASR ดิบ " + rawCount + " บรรทัดไว้ให้ตรวจสอบ");
             }
             if (job.cues == null || job.cues.isEmpty()) {
-                updateJob(job, V2Store.STATE_FAILED, 0, "ไม่พบข้อความเสียงพูดในไฟล์นี้");
+                updateJob(job, V2Store.STATE_FAILED, 0,
+                    "ASR ไม่คืนข้อความ (0 segments) — ยังยืนยันไม่ได้ว่าไฟล์ไม่มีเสียงพูด ลองเปลี่ยนโมเดล/ภาษา หรือเลือกแทร็กเสียงอื่น");
                 return;
             }
 
