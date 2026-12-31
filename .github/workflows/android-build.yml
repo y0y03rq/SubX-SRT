@@ -1,5 +1,9 @@
 name: Build SubX Studio Pro APK
 
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [ main, feat/subx-studio-pro, 2.5.5-chatgpt ]
