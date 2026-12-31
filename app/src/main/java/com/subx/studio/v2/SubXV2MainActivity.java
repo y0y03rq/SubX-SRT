@@ -399,11 +399,11 @@ public class SubXV2MainActivity extends AppCompatActivity {
 
         box.addView(makeText("1. เลือกประเภทซับ:", 13, Color.BLACK, true));
         RadioGroup rgType = new RadioGroup(this);
-        RadioButton rbTh = new RadioButton(this); rbTh.setText("ภาษาไทย (Thai)"); rbTh.setId(1);
-        RadioButton rbOr = new RadioButton(this); rbOr.setText("ต้นฉบับ (Original)"); rbOr.setId(2);
-        RadioButton rbDu = new RadioButton(this); rbDu.setText("ซับคู่ (Dual Sub: ต้นฉบับ + ไทย)"); rbDu.setId(3);
+        RadioButton rbTh = new RadioButton(this); rbTh.setText("ภาษาไทย (Thai)"); rbTh.setId(View.generateViewId());
+        RadioButton rbOr = new RadioButton(this); rbOr.setText("ต้นฉบับ (Original)"); rbOr.setId(View.generateViewId());
+        RadioButton rbDu = new RadioButton(this); rbDu.setText("ซับคู่ (Dual Sub: ต้นฉบับ + ไทย)"); rbDu.setId(View.generateViewId());
         rgType.addView(rbTh); rgType.addView(rbOr); rgType.addView(rbDu);
-        rgType.check("original".equals(store.defaultExportType) ? 2 : ("dual".equals(store.defaultExportType) ? 3 : 1));
+        rgType.check("original".equals(store.defaultExportType) ? rbOr.getId() : ("dual".equals(store.defaultExportType) ? rbDu.getId() : rbTh.getId()));
         box.addView(rgType);
 
         box.addView(makeText("2. รูปแบบไฟล์:", 13, Color.BLACK, true), marginTop(8));
@@ -428,7 +428,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
             .setPositiveButton("บันทึกลง Downloads/SubX_SRT/", (d, w) -> {
                 try {
                     int tid = rgType.getCheckedRadioButtonId();
-                    String type = tid == 2 ? "original" : (tid == 3 ? "dual" : "thai");
+                    String type = tid == rbOr.getId() ? "original" : (tid == rbDu.getId() ? "dual" : "thai");
                     String fmt = spFmt.getSelectedItem().toString();
                     String prefix = etPrefix.getText().toString().trim();
                     String fname = prefix + baseName + "." + fmt;
