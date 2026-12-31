@@ -127,9 +127,9 @@ public class V2PipelineService extends Service {
             } else if (!job.isSrtOnly && store.useGeminiDirectTranslate) {
                 updateJob(job, V2Store.STATE_TRANSCRIBING, 10, "✨ Gemini Live Translate (" + num + "/" + total + ")...");
                 job.cues = GeminiDirectTranslateClient.transcribeAndTranslate(this, uri, store, cancelled,
-                    (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING,
+                    (ch, totCh) -> { awaitIfPaused(); updateJob(job, V2Store.STATE_TRANSCRIBING,
                         15 + (int) ((ch * 75.0) / Math.max(1, totCh)),
-                        "✨ Gemini Live Translate ท่อน " + ch + "/" + totCh + "..."));
+                        "✨ Gemini Live Translate ท่อน " + ch + "/" + totCh + "..."); });
                 job.asrUsed = "Gemini Live Translate";
                 job.translatorUsed = "Gemini Live Translate";
                 usedGeminiDirect = true;
@@ -149,9 +149,9 @@ public class V2PipelineService extends Service {
                 if (store.useCloudAsr && (!customCloudUrl.isEmpty() || !groqKey.isEmpty())) {
                     try {
                         cues = GroqCloudAsrClient.transcribe(this, uri, groqKey, store.sourceLanguage, cancelled,
-                            (ch, totCh) -> updateJob(job, V2Store.STATE_TRANSCRIBING,
+                            (ch, totCh) -> { awaitIfPaused(); updateJob(job, V2Store.STATE_TRANSCRIBING,
                                 15 + (int) ((ch * 35.0) / Math.max(1, totCh)),
-                                "⚡ Groq Cloud ASR ท่อน " + ch + "/" + totCh + "..."));
+                                "⚡ Groq Cloud ASR ท่อน " + ch + "/" + totCh + "..."); });
                         job.asrUsed = "Groq Cloud ASR";
                     } catch (Exception cloudErr) {
                         updateJob(job, V2Store.STATE_TRANSCRIBING, 25, "Cloud ASR ผิดพลาด: " + cloudErr.getMessage());
