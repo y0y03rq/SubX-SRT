@@ -433,30 +433,53 @@ public class SubXV2MainActivity extends AppCompatActivity {
     }
 
     private void showQuickPreviewDialog(V2Store.JobItem j) {
-        ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(12), dp(16), dp(12));
         box.setBackgroundColor(BG_DARK);
 
-        int limit = Math.min(j.cues.size(), 150);
-        for (int i = 0; i < limit; i++) {
-            SubtitleCue c = j.cues.get(i);
-            LinearLayout row = makeCard();
-            row.addView(makeText("#" + (i + 1) + "  " + V2Store.fmtTime(c.startMs, ",") + " → " + V2Store.fmtTime(c.endMs, ","), 11, EMERALD, true));
-            row.addView(makeText(c.originalText, 12, TEXT_SUB, false), marginTop(2));
-            TextView tvTh = makeText(c.translatedText.isEmpty() ? "(ยังไม่มีคำแปลไทย - แตะเพื่อแก้)" : c.translatedText, 14, TEXT_MAIN, false);
-            row.addView(tvTh, marginTop(2));
-            row.setOnClickListener(v -> {
-                EditText et = makeInput("แก้ไขคำแปลภาษาไทย", c.translatedText);
-                new AlertDialog.Builder(this).setTitle("แก้ไขบรรทัด #" + (j.cues.indexOf(c) + 1)).setView(et)
-                    .setPositiveButton("บันทึก", (d, w) -> { c.translatedText = et.getText().toString().trim(); tvTh.setText(c.translatedText); store.saveJobsHistory(this); })
-                    .setNegativeButton("ยกเลิก", null).show();
-            });
-            box.addView(row, marginTop(6));
-        }
+        EditText search = makeInput("ค้นหาในต้นฉบับหรือคำแปล...", "");
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        Runnable refresh = () -> {
+            list.removeAllViews();
+            String query = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            int shown = 0;
+            for (int i = 0; i < j.cues.size(); i++) {
+                SubtitleCue c = j.cues.get(i);
+                String source = c.originalText == null ? "" : c.originalText;
+                String translated = c.translatedText == null ? "" : c.translatedText;
+                if (!query.isEmpty() && !source.toLowerCase(java.util.Locale.ROOT).contains(query)
+                        && !translated.toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
+                if (shown >= 500) break;
+                shown++;
+                final int cueIndex = i;
+                LinearLayout row = makeCard();
+                row.addView(makeText("#" + (i + 1) + "  " + V2Store.fmtTime(c.startMs, ",") + " → " + V2Store.fmtTime(c.endMs, ","), 11, EMERALD, true));
+                row.addView(makeText(source, 12, TEXT_SUB, false), marginTop(2));
+                TextView tvTh = makeText(translated.isEmpty() ? "(ยังไม่มีคำแปลไทย - แตะเพื่อแก้)" : translated, 14, TEXT_MAIN, false);
+                row.addView(tvTh, marginTop(2));
+                row.setOnClickListener(v -> {
+                    EditText et = makeInput("แก้ไขคำแปลภาษาไทย", c.translatedText);
+                    new AlertDialog.Builder(this).setTitle("แก้ไขบรรทัด #" + (cueIndex + 1)).setView(et)
+                        .setPositiveButton("บันทึก", (d, w) -> {
+                            c.translatedText = et.getText().toString().trim();
+                            store.saveJobsHistory(this);
+                            refresh.run();
+                        }).setNegativeButton("ยกเลิก", null).show();
+                });
+                list.addView(row, marginTop(6));
+            }
+            if (shown == 0) list.addView(makeText("ไม่พบคิวที่ตรงกับคำค้นหา", 12, TEXT_SUB, false), marginTop(10));
+            else if (shown >= 500) list.addView(makeText("แสดง 500 รายการแรกที่ตรงกับคำค้นหา", 11, TEXT_SUB, false), marginTop(6));
+        };
+        search.addTextChangedListener(simpleWatcher(s -> refresh.run()));
+        box.addView(search);
+        box.addView(list, marginTop(6));
+        ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        new AlertDialog.Builder(this).setTitle("👁 ดูซับด่วน: " + j.displayName)
+        refresh.run();
+        new AlertDialog.Builder(this).setTitle("👁 ดู/ค้นหา/แก้ซับ: " + j.displayName)
             .setView(sv).setPositiveButton("📤 ส่งออกไฟล์นี้", (d, w) -> showSmartExportDialog(j))
             .setNegativeButton("ปิด", null).show();
     }
