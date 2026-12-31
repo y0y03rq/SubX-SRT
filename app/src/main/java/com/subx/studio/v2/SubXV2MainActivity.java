@@ -382,7 +382,6 @@ public class SubXV2MainActivity extends AppCompatActivity {
     private void showQualityReportDialog(V2Store.JobItem job) {
         SubtitleQualityAnalyzer.Report report = SubtitleQualityAnalyzer.analyze(job.cues);
         int total = report.total;
-        int remaining = job.qaCheckedCount > 0 ? job.remainingIssueCount : report.issues.size();
         int passed = Math.max(0, total - report.issues.size());
         String qaState = job.qaCheckedCount > 0
             ? "AI QA ตรวจแล้ว " + job.qaCheckedCount + "/" + total + " บรรทัด · ซ่อม " + job.repairedCount
@@ -397,33 +396,75 @@ public class SubXV2MainActivity extends AppCompatActivity {
         content.addView(makeText("ผ่านการตรวจโครงสร้าง: " + passed, 13, EMERALD, true), marginTop(4));
         content.addView(makeText("ปัญหาที่ยังต้องตรวจ: " + report.issues.size(), 13, report.issues.isEmpty() ? EMERALD : Color.parseColor("#FF7B72"), true), marginTop(4));
         content.addView(makeText("AI QA: " + qaState, 11, TEXT_SUB, false), marginTop(4));
-        content.addView(makeText("ตรวจคำยาวเกิน 42 ตัวอักษรต่อบรรทัด และจำนวนบรรทัดเกิน 2 บรรทัด · แตะรายการเพื่อแก้ไข", 11, TEXT_SUB, false), marginTop(8));
+        content.addView(makeText("แตะตัวกรองเพื่อแสดงเฉพาะประเภทปัญหา แล้วแตะรายการเพื่อแก้ไข", 11, TEXT_SUB, false), marginTop(8));
 
-        int shown = 0;
-        for (SubtitleQualityAnalyzer.Issue issue : report.issues) {
-            if (shown >= 150) break;
-            shown++;
-            SubtitleCue cue = issue.cue;
-            LinearLayout row = makeCard();
-            row.addView(makeText("คิว " + cue.cueId + " · " + V2Store.fmtTime(cue.startMs, ",") + " → " + V2Store.fmtTime(cue.endMs, ","), 11, Color.parseColor("#FF7B72"), true));
-            for (String warning : issue.warnings) {
-                row.addView(makeText("• " + warning, 11, Color.parseColor("#FFB86C"), true), marginTop(2));
+        LinearLayout filters = new LinearLayout(this);
+        filters.setOrientation(LinearLayout.HORIZONTAL);
+        ScrollView filterScroll = new ScrollView(this);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        filterScroll.setFillViewport(false);
+        filterScroll.addView(filters);
+        content.addView(filterScroll, marginTop(8));
+
+        LinearLayout issueList = new LinearLayout(this);
+        issueList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(issueList, marginTop(6));
+        int[] selectedFilter = new int[]{0};
+        Runnable[] renderIssues = new Runnable[1];
+        renderIssues[0] = () -> {
+            issueList.removeAllViews();
+            int shown = 0;
+            for (SubtitleQualityAnalyzer.Issue issue : report.issues) {
+                boolean missing = issue.warnings.contains("ยังไม่มีคำแปล");
+                boolean timing = issue.warnings.contains("เวลาเริ่ม/สิ้นสุดไม่ถูกต้อง");
+                boolean readability = issue.warnings.stream().anyMatch(w -> w.startsWith("มี ") && (w.contains("บรรทัด") || w.contains("ตัวอักษร")));
+                if (selectedFilter[0] == 1 && !missing) continue;
+                if (selectedFilter[0] == 2 && !timing) continue;
+                if (selectedFilter[0] == 3 && !readability) continue;
+                if (shown >= 150) break;
+                shown++;
+                SubtitleCue cue = issue.cue;
+                LinearLayout row = makeCard();
+                row.addView(makeText("คิว " + cue.cueId + " · " + V2Store.fmtTime(cue.startMs, ",") + " → " + V2Store.fmtTime(cue.endMs, ","), 11, Color.parseColor("#FF7B72"), true));
+                for (String warning : issue.warnings) {
+                    row.addView(makeText("• " + warning, 11, Color.parseColor("#FFB86C"), true), marginTop(2));
+                }
+                row.addView(makeText("ต้นฉบับ: " + (cue.originalText == null ? "" : cue.originalText), 12, TEXT_SUB, false), marginTop(3));
+                row.addView(makeText("คำแปล: " + (cue.translatedText == null || cue.translatedText.trim().isEmpty() ? "(ยังไม่มีคำแปล)" : cue.translatedText), 13, TEXT_MAIN, false), marginTop(3));
+                row.setOnClickListener(v -> {
+                    EditText edit = makeInput("แก้ไขคำแปลภาษาไทย", cue.translatedText);
+                    new AlertDialog.Builder(this).setTitle("แก้ไขคิว " + cue.cueId).setView(edit)
+                        .setPositiveButton("บันทึก", (d, which) -> {
+                            cue.translatedText = edit.getText().toString().trim();
+                            store.saveJobsHistory(this);
+                            showQualityReportDialog(job);
+                        }).setNegativeButton("ยกเลิก", null).show();
+                });
+                issueList.addView(row, marginTop(6));
             }
-            row.addView(makeText("ต้นฉบับ: " + (cue.originalText == null ? "" : cue.originalText), 12, TEXT_SUB, false), marginTop(3));
-            row.addView(makeText("คำแปล: " + (cue.translatedText == null || cue.translatedText.trim().isEmpty() ? "(ยังไม่มีคำแปล)" : cue.translatedText), 13, TEXT_MAIN, false), marginTop(3));
-            row.setOnClickListener(v -> {
-                EditText edit = makeInput("แก้ไขคำแปลภาษาไทย", cue.translatedText);
-                new AlertDialog.Builder(this).setTitle("แก้ไขคิว " + cue.cueId).setView(edit)
-                    .setPositiveButton("บันทึก", (d, which) -> {
-                        cue.translatedText = edit.getText().toString().trim();
-                        store.saveJobsHistory(this);
-                        showQualityReportDialog(job);
-                    }).setNegativeButton("ยกเลิก", null).show();
+            if (shown == 0) {
+                String empty = report.issues.isEmpty() ? "ไม่พบปัญหาเชิงโครงสร้างจากรายการที่ตรวจ" : "ไม่พบปัญหาในตัวกรองนี้";
+                issueList.addView(makeText(empty, 12, EMERALD, false), marginTop(10));
+            } else if (shown == 150) {
+                issueList.addView(makeText("แสดงไม่เกิน 150 รายการ · ใช้ตัวกรองเพื่อลดจำนวนรายการ", 11, TEXT_SUB, false), marginTop(6));
+            }
+        };
+        String[] labels = new String[]{
+            "ทั้งหมด (" + report.issues.size() + ")",
+            "คำแปลขาด (" + report.missingTranslation + ")",
+            "เวลา (" + report.invalidTiming + ")",
+            "อ่านยาก (" + (report.overlongLines + report.tooManyLines) + ")"
+        };
+        for (int i = 0; i < labels.length; i++) {
+            final int filter = i;
+            TextView button = makeSecondaryBtn(labels[i]);
+            button.setOnClickListener(v -> {
+                selectedFilter[0] = filter;
+                renderIssues[0].run();
             });
-            content.addView(row, marginTop(6));
+            filters.addView(button, rowLp(1f, 5));
         }
-        if (shown == 0) content.addView(makeText("ไม่พบปัญหาเชิงโครงสร้างจากรายการที่ตรวจ", 12, EMERALD, false), marginTop(10));
-        else if (report.issues.size() > shown) content.addView(makeText("แสดงรายการ " + shown + " รายการแรก", 11, TEXT_SUB, false), marginTop(6));
+        renderIssues[0].run();
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
