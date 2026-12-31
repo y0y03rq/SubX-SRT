@@ -169,16 +169,16 @@ public class V2AiTranslator {
                     StringBuilder msg = new StringBuilder();
                     if (b > 0) {
                         SubtitleCue prev = cues.get(b - 1);
-                        msg.append("[บริบทก่อนหน้า] ").append(safeLine(prev.originalText)).append("\\n");
+                        msg.append("[บริบทก่อนหน้า] ").append(safeLine(prev.originalText)).append("\n");
                     }
                     for (int i = b; i < bEnd; i++) {
                         SubtitleCue c = cues.get(i);
                         msg.append("[").append(i + 1).append("] ต้นฉบับ: ").append(safeLine(c.originalText))
-                           .append("\\nคำแปลปัจจุบัน: ").append(safeLine(c.translatedText).isEmpty() ? "[ว่าง]" : safeLine(c.translatedText)).append("\\n");
+                           .append("\nคำแปลปัจจุบัน: ").append(safeLine(c.translatedText).isEmpty() ? "[ว่าง]" : safeLine(c.translatedText)).append("\n");
                     }
                     if (bEnd < total) {
                         SubtitleCue next = cues.get(bEnd);
-                        msg.append("[บริบทถัดไป] ").append(safeLine(next.originalText)).append("\\n");
+                        msg.append("[บริบทถัดไป] ").append(safeLine(next.originalText)).append("\n");
                     }
                     if (listener != null) listener.onBatch(Math.min(bEnd, total), total,
                         "ตรวจคุณภาพคำแปล " + bEnd + "/" + total);
@@ -220,7 +220,7 @@ public class V2AiTranslator {
                         if (!candidate.equals(oldText)) {
                             SubtitleCue c = cues.get(i);
                             verifyMsg.append("[").append(i + 1).append("] ต้นฉบับ: ").append(safeLine(c.originalText))
-                                .append("\\nคำแปลหลังซ่อม: ").append(candidate).append("\\n");
+                                .append("\nคำแปลหลังซ่อม: ").append(candidate).append("\n");
                             changed++;
                         }
                     }
