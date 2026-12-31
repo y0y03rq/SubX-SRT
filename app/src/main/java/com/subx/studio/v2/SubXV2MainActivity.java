@@ -474,7 +474,7 @@ public class SubXV2MainActivity extends AppCompatActivity {
             if (shown == 0) list.addView(makeText("ไม่พบคิวที่ตรงกับคำค้นหา", 12, TEXT_SUB, false), marginTop(10));
             else if (shown >= 500) list.addView(makeText("แสดง 500 รายการแรกที่ตรงกับคำค้นหา", 11, TEXT_SUB, false), marginTop(6));
         };
-        search.addTextChangedListener(simpleWatcher(s -> refresh.run()));
+        search.addTextChangedListener(simpleWatcher(s -> refresh[0].run()));
         box.addView(search);
         box.addView(list, marginTop(6));
         ScrollView sv = new ScrollView(this);
