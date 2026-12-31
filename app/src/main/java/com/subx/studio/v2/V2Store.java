@@ -79,6 +79,9 @@ public class V2Store {
         public boolean isSrtOnly;
         public String state = STATE_QUEUED;
         public int progress = 0;
+        public int qaCheckedCount = 0;
+        public int repairedCount = 0;
+        public int remainingIssueCount = 0;
         public String statusDetail = "รอคิว";
         public String asrUsed = "";
         public String translatorUsed = "";
@@ -251,6 +254,9 @@ public class V2Store {
                 o.put("isSrtOnly", j.isSrtOnly);
                 o.put("state", j.state);
                 o.put("progress", j.progress);
+                o.put("qaCheckedCount", j.qaCheckedCount);
+                o.put("repairedCount", j.repairedCount);
+                o.put("remainingIssueCount", j.remainingIssueCount);
                 o.put("statusDetail", j.statusDetail == null ? "" : j.statusDetail);
                 o.put("asrUsed", j.asrUsed == null ? "" : j.asrUsed);
                 o.put("translatorUsed", j.translatorUsed == null ? "" : j.translatorUsed);
@@ -295,6 +301,9 @@ public class V2Store {
                 j.isSrtOnly = o.optBoolean("isSrtOnly", false);
                 j.state = o.optString("state", STATE_COMPLETED);
                 j.progress = o.optInt("progress", 100);
+                j.qaCheckedCount = o.optInt("qaCheckedCount", 0);
+                j.repairedCount = o.optInt("repairedCount", 0);
+                j.remainingIssueCount = o.optInt("remainingIssueCount", 0);
                 j.statusDetail = o.optString("statusDetail", "");
                 j.asrUsed = o.optString("asrUsed", "");
                 j.translatorUsed = o.optString("translatorUsed", "");
