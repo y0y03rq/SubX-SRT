@@ -2,7 +2,7 @@ name: Build SubX Studio Pro APK
 
 on:
   push:
-    branches: [ main, feat/subx-studio-pro ]
+    branches: [ main, feat/subx-studio-pro, 2.5.5-chatgpt ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -24,6 +24,10 @@ jobs:
             curl -L --fail --retry 3 -o app/libs/sherpa-onnx-1.12.23.aar \
               https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-1.12.23.aar
           fi
+      - name: Run unit tests and lint
+        run: |
+          if [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew testDebugUnitTest lintDebug --stacktrace
+          else gradle testDebugUnitTest lintDebug --stacktrace; fi
       - name: Build Debug APK
         run: |
           if [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace
