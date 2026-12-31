@@ -397,7 +397,7 @@ public class V2AiTranslator {
         for (String line : text.split("\n")) {
             Matcher m = pat.matcher(line);
             if (m.find()) {
-                try { map.put(Integer.parseInt(m.group(1)), m.group(2).trim()); } catch (Exception ignored) {}
+                try { int id = Integer.parseInt(m.group(1)); String value = m.group(2).trim(); map.put(id, map.containsKey(id) ? "" : value); } catch (Exception ignored) {}
             }
         }
         return map;
