@@ -747,12 +747,17 @@ public class SubXV2MainActivity extends AppCompatActivity {
         box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(18), dp(12), dp(18), dp(12));
         box.addView(makeText("System Memory (ชื่อตัวละคร / สรรพนาม / ศัพท์ประจำเรื่อง):", 12, Color.DKGRAY, true));
         EditText etMem = new EditText(this); etMem.setMinLines(3); etMem.setText(store.systemMemory); box.addView(etMem);
+        box.addView(makeText("Glossary (คลังคำศัพท์ / ชื่อตัวละคร):", 12, Color.DKGRAY, true), marginTop(8));
+        box.addView(makeText("ใส่หนึ่งรายการต่อบรรทัด เช่น 神 → เทพ, 林凡 → หลินฟาน, 师尊 → อาจารย์", 11, Color.GRAY, false));
+        EditText etGlossary = new EditText(this); etGlossary.setMinLines(4); etGlossary.setText(store.glossaryText);
+        etGlossary.setHint("ต้นฉบับ → คำแปลที่ต้องการ"); box.addView(etGlossary);
         box.addView(makeText("Custom Prompt (คำสั่งบังคับสไตล์การแปล):", 12, Color.DKGRAY, true), marginTop(8));
         EditText etPr = new EditText(this); etPr.setMinLines(4); etPr.setText(store.customPrompt); box.addView(etPr);
 
         new AlertDialog.Builder(this).setTitle("📝 Prompt & System Memory").setView(box)
             .setPositiveButton("บันทึก", (d, w) -> {
                 store.systemMemory = etMem.getText().toString().trim();
+                store.glossaryText = etGlossary.getText().toString().trim();
                 store.customPrompt = etPr.getText().toString().trim();
                 store.save(this);
                 Toast.makeText(this, "✅ บันทึก Prompt & Memory แล้ว", Toast.LENGTH_SHORT).show();
