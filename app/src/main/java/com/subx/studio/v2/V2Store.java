@@ -235,13 +235,13 @@ public class V2Store {
         notifyChanged();
     }
 
-    public void saveJobsHistory(Context ctx) {
+    public synchronized void saveJobsHistory(Context ctx) {
         try {
             JSONArray arr = new JSONArray();
-            int count = 0;
+            int completedCount = 0;
             for (JobItem j : jobs) {
-                if (!STATE_COMPLETED.equals(j.state)) continue;
-                if (count++ >= 40) break;
+                boolean completed = STATE_COMPLETED.equals(j.state);
+                if (completed && completedCount++ >= 40) continue;
                 JSONObject o = new JSONObject();
                 o.put("id", j.id);
                 o.put("uriString", j.uriString == null ? "" : j.uriString);
@@ -254,26 +254,28 @@ public class V2Store {
                 o.put("translatorUsed", j.translatorUsed == null ? "" : j.translatorUsed);
                 o.put("updatedAt", j.updatedAt);
                 JSONArray cArr = new JSONArray();
-                if (j.cues != null) {
-                    for (SubtitleCue c : j.cues) {
-                        JSONObject co = new JSONObject();
-                        co.put("i", cArr.length() + 1); co.put("s", c.startMs); co.put("e", c.endMs);
-                        co.put("o", c.originalText == null ? "" : c.originalText);
-                        co.put("t", c.translatedText == null ? "" : c.translatedText);
-                        cArr.put(co);
-                    }
+                // Completed jobs retain their editable subtitle content. In-flight jobs
+                // recover subtitle cues from their atomic checkpoint file instead.
+                if (completed && j.cues != null) {
+                    for (SubtitleCue cue : j.cues) cArr.put(cue.toJson());
                 }
                 o.put("cues", cArr);
                 arr.put(o);
             }
             File f = new File(ctx.getFilesDir(), "v2_jobs.json");
-            try (FileOutputStream fos = new FileOutputStream(f)) {
+            File tmp = new File(ctx.getFilesDir(), "v2_jobs.json.tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+                fos.getFD().sync();
+            }
+            if (!tmp.renameTo(f)) {
+                if (f.exists()) f.delete();
+                if (!tmp.renameTo(f)) throw new IllegalStateException("บันทึกประวัติงานไม่สำเร็จ");
             }
         } catch (Exception ignored) {}
     }
 
-    public void loadJobsHistory(Context ctx) {
+    public synchronized void loadJobsHistory(Context ctx) {
         try {
             File f = new File(ctx.getFilesDir(), "v2_jobs.json");
             if (!f.exists()) return;
@@ -295,11 +297,19 @@ public class V2Store {
                 j.asrUsed = o.optString("asrUsed", "");
                 j.translatorUsed = o.optString("translatorUsed", "");
                 j.updatedAt = o.optLong("updatedAt", System.currentTimeMillis());
+                if (STATE_TRANSCRIBING.equals(j.state) || STATE_TRANSLATING.equals(j.state)) {
+                    // A process may have been killed. Resume this item from its last
+                    // checkpoint when the user starts the queue again.
+                    j.state = STATE_QUEUED;
+                    j.progress = 0;
+                    j.statusDetail = "กู้คืนงานหลังปิดแอป · รอทำต่อจาก Checkpoint";
+                }
                 JSONArray cArr = o.optJSONArray("cues");
                 if (cArr != null) {
                     for (int k = 0; k < cArr.length(); k++) {
                         JSONObject co = cArr.getJSONObject(k);
-                        j.cues.add(new SubtitleCue(co.optInt("i", k + 1), co.optLong("s", 0), co.optLong("e", 0), co.optString("o", ""), co.optString("t", "")));
+                        if (co.has("cueId")) j.cues.add(SubtitleCue.fromJson(co));
+                        else j.cues.add(new SubtitleCue(co.optInt("i", k + 1), co.optLong("s", 0), co.optLong("e", 0), co.optString("o", ""), co.optString("t", "")));
                     }
                 }
                 jobs.add(j);
