@@ -33,6 +33,7 @@ public class V2AiTranslator {
 
     public interface ProgressListener {
         void onBatch(int done, int total, String providerName);
+        default void onQuality(int checked, int repaired, int remainingIssues) {}
     }
 
     public static String testProfile(V2Store.AiProfile profile) throws Exception {
@@ -176,6 +177,8 @@ public class V2AiTranslator {
                     "ใช้บริบทจากบรรทัดข้างเคียงอย่างระมัดระวัง ห้ามแต่งข้อมูลหรือเพิ่มความหมายที่ต้นฉบับไม่มี.\n" +
                     "รูปแบบคำตอบบังคับ: [หมายเลข] คำแปลภาษาไทย หนึ่งบรรทัดต่อหนึ่งหมายเลขเท่านั้น " +
                     "ห้ามคำอธิบาย ห้าม Markdown ห้ามรวม/ข้าม/สลับหมายเลข. ถ้าต้นฉบับไม่มีคำพูดที่ควรแสดงจริง ๆ ให้ใช้ [SKIP].";
+                int totalRepaired = 0;
+                int totalRemainingIssues = 0;
                 for (int b = 0; b < total && !cancelled.get(); b += reviewBatchSize) {
                     awaitIfPaused(cancelled, paused);
                     int bEnd = Math.min(total, b + reviewBatchSize);
@@ -266,8 +269,20 @@ public class V2AiTranslator {
                             }
                         }
                     }
-                    if (listener != null) listener.onBatch(Math.min(bEnd, total), total,
-                        "ตรวจซ้ำคำแปล " + bEnd + "/" + total);
+                    for (int i = b; i < bEnd; i++) {
+                        SubtitleCue cue = cues.get(i);
+                        String before = beforeRepair.get(i + 1);
+                        String after = safeLine(cue.translatedText);
+                        if (!after.equals(before)) totalRepaired++;
+                        String source = safeLine(cue.originalText);
+                        if ((!source.isEmpty() && (after.isEmpty() || after.equalsIgnoreCase("[SKIP]")))
+                                || !cue.hasValidTiming()) totalRemainingIssues++;
+                    }
+                    if (listener != null) {
+                        listener.onQuality(bEnd, totalRepaired, totalRemainingIssues);
+                        listener.onBatch(Math.min(bEnd, total), total,
+                            "ตรวจซ้ำคำแปล " + bEnd + "/" + total);
+                    }
                 }
             }
         }
