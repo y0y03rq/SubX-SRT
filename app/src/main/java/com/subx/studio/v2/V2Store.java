@@ -109,6 +109,7 @@ public class V2Store {
     public String sourceLanguage = "auto";
     public String sceneContext = "";
     public String systemMemory = "";
+    public String glossaryText = "";
     public String customPrompt = DEFAULT_PROMPT;
     public String defaultExportType = "thai";
     public String defaultPrefix = "TH_";
@@ -187,6 +188,7 @@ public class V2Store {
         sourceLanguage = sp.getString("sourceLanguage", "auto");
         sceneContext = sp.getString("sceneContext", "");
         systemMemory = sp.getString("systemMemory", "");
+        glossaryText = sp.getString("glossaryText", "");
         customPrompt = sp.getString("customPrompt", DEFAULT_PROMPT);
         defaultExportType = sp.getString("defaultExportType", "thai");
         defaultPrefix = sp.getString("defaultPrefix", "TH_");
@@ -232,6 +234,7 @@ public class V2Store {
             .putString("sourceLanguage", sourceLanguage)
             .putString("sceneContext", sceneContext)
             .putString("systemMemory", systemMemory)
+            .putString("glossaryText", glossaryText)
             .putString("customPrompt", customPrompt)
             .putString("defaultExportType", defaultExportType)
             .putString("defaultPrefix", defaultPrefix)
@@ -343,6 +346,7 @@ public class V2Store {
         root.put("autoTranslate", autoTranslate);
         root.put("sourceLanguage", sourceLanguage);
         root.put("systemMemory", systemMemory);
+        root.put("glossaryText", glossaryText);
         root.put("customPrompt", customPrompt);
         root.put("defaultExportType", defaultExportType);
         root.put("defaultPrefix", defaultPrefix);
@@ -374,6 +378,7 @@ public class V2Store {
         autoTranslate = root.optBoolean("autoTranslate", autoTranslate);
         sourceLanguage = root.optString("sourceLanguage", sourceLanguage);
         systemMemory = root.optString("systemMemory", systemMemory);
+        glossaryText = root.optString("glossaryText", glossaryText);
         customPrompt = root.optString("customPrompt", customPrompt);
         defaultExportType = root.optString("defaultExportType", defaultExportType);
         defaultPrefix = root.optString("defaultPrefix", defaultPrefix);
