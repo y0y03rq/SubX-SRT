@@ -52,6 +52,17 @@ public class V2AiTranslator {
             AtomicBoolean cancelled,
             ProgressListener listener
     ) throws Exception {
+        return translateAll(store, cues, sceneContext, cancelled, new AtomicBoolean(false), listener);
+    }
+
+    public static String translateAll(
+            V2Store store,
+            List<SubtitleCue> cues,
+            String sceneContext,
+            AtomicBoolean cancelled,
+            AtomicBoolean paused,
+            ProgressListener listener
+    ) throws Exception {
         final V2Store.AiProfile primary = store.findProfile(store.primaryProfileId);
         V2Store.AiProfile rawFallback = store.findProfile(store.fallbackProfileId);
         final V2Store.AiProfile fallback = (rawFallback != null && primary != null && rawFallback.id.equals(primary.id)) ? null : rawFallback;
@@ -75,8 +86,9 @@ public class V2AiTranslator {
             for (int[] r : ranges) {
                 final int start = r[0], end = r[1];
                 futures.add(pool.submit(() -> {
-                    if (cancelled.get()) return;
                     try {
+                        awaitIfPaused(cancelled, paused);
+                        if (cancelled.get()) return;
                         boolean batchAlreadyTranslated = true;
                         for (int i = start; i < end; i++) {
                             String source = cues.get(i).originalText == null ? "" : cues.get(i).originalText.trim();
@@ -165,6 +177,7 @@ public class V2AiTranslator {
                     "รูปแบบคำตอบบังคับ: [หมายเลข] คำแปลภาษาไทย หนึ่งบรรทัดต่อหนึ่งหมายเลขเท่านั้น " +
                     "ห้ามคำอธิบาย ห้าม Markdown ห้ามรวม/ข้าม/สลับหมายเลข. ถ้าต้นฉบับไม่มีคำพูดที่ควรแสดงจริง ๆ ให้ใช้ [SKIP].";
                 for (int b = 0; b < total && !cancelled.get(); b += reviewBatchSize) {
+                    awaitIfPaused(cancelled, paused);
                     int bEnd = Math.min(total, b + reviewBatchSize);
                     StringBuilder msg = new StringBuilder();
                     if (b > 0) {
@@ -261,6 +274,17 @@ public class V2AiTranslator {
         // ไม่ลบอักษรต่างภาษาแบบทิ้งดื้อ ๆ เพราะอาจทำให้ชื่อเฉพาะหรือความหมายหาย
         // การแก้คำแปลต้องอาศัยการเทียบต้นฉบับใน Pass 2 เท่านั้น
         return usedProvider.get();
+    }
+
+    private static void awaitIfPaused(AtomicBoolean cancelled, AtomicBoolean paused) throws InterruptedException {
+        while (paused != null && paused.get() && !cancelled.get()) {
+            try { Thread.sleep(250L); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                cancelled.set(true);
+                throw e;
+            }
+        }
     }
 
     private static String safeLine(String value) {
