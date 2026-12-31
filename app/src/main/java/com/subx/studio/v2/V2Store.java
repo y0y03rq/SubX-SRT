@@ -95,6 +95,7 @@ public class V2Store {
 
     public String primaryProfileId = "groq";
     public String fallbackProfileId = "nvidia";
+    public String qaProfileId = "nvidia";
     public String groqAsrKey = "";
     public String cloudAsrUrl = "https://54-66-213-155.sslip.io/v1/audio/transcriptions";
     public String cloudAsrKey = "subx-aws";
@@ -171,6 +172,7 @@ public class V2Store {
         SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         primaryProfileId = sp.getString("primaryProfileId", "groq");
         fallbackProfileId = sp.getString("fallbackProfileId", "nvidia");
+        qaProfileId = sp.getString("qaProfileId", fallbackProfileId);
         groqAsrKey = sp.getString("groqAsrKey", "");
         cloudAsrUrl = sp.getString("cloudAsrUrl", "https://54-66-213-155.sslip.io/v1/audio/transcriptions");
         cloudAsrKey = sp.getString("cloudAsrKey", "subx-aws");
@@ -214,6 +216,7 @@ public class V2Store {
         sp.edit()
             .putString("primaryProfileId", primaryProfileId)
             .putString("fallbackProfileId", fallbackProfileId)
+            .putString("qaProfileId", qaProfileId)
             .putString("groqAsrKey", groqAsrKey)
             .putString("cloudAsrUrl", cloudAsrUrl == null ? "" : cloudAsrUrl)
             .putString("cloudAsrKey", cloudAsrKey == null ? "" : cloudAsrKey)
@@ -310,6 +313,7 @@ public class V2Store {
         root.put("exportedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
         root.put("primaryProfileId", primaryProfileId);
         root.put("fallbackProfileId", fallbackProfileId);
+        root.put("qaProfileId", qaProfileId);
         root.put("groqAsrKey", includeKeys ? groqAsrKey : "");
         root.put("cloudAsrUrl", cloudAsrUrl == null ? "" : cloudAsrUrl);
         root.put("cloudAsrKey", includeKeys && cloudAsrKey != null ? cloudAsrKey : "");
@@ -338,6 +342,7 @@ public class V2Store {
         JSONObject root = new JSONObject(sb.toString());
         primaryProfileId = root.optString("primaryProfileId", primaryProfileId);
         fallbackProfileId = root.optString("fallbackProfileId", fallbackProfileId);
+        qaProfileId = root.optString("qaProfileId", fallbackProfileId);
         String gk = root.optString("groqAsrKey", "");
         if (!gk.isEmpty()) groqAsrKey = gk;
         cloudAsrUrl = root.optString("cloudAsrUrl", cloudAsrUrl);
