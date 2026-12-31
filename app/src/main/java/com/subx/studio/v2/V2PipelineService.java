@@ -328,7 +328,11 @@ public class V2PipelineService extends Service {
     }
 
     private void updateJob(V2Store.JobItem job, String st, int pct, String detail) {
+        String previousState = job.state;
         job.state = st; job.progress = pct; job.statusDetail = detail; job.updatedAt = System.currentTimeMillis();
+        if (!st.equals(previousState) || pct == 0 || pct >= 100 || pct % 5 == 0) {
+            V2Store.get(this).saveJobsHistory(this);
+        }
         postNotify();
     }
 
