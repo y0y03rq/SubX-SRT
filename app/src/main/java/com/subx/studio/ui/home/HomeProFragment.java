@@ -125,11 +125,12 @@ public class HomeProFragment extends Fragment {
         Context ctx = getContext();
         if (ctx != null) {
             IntentFilter filter = new IntentFilter(SubXForegroundService.ACTION_PROGRESS_UPDATE);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(progressReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                ctx.registerReceiver(progressReceiver, filter);
-            }
+            ContextCompat.registerReceiver(
+                ctx,
+                progressReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            );
         }
         refreshUiFromSession();
     }
