@@ -119,47 +119,44 @@ public class V2AiTranslator {
             pool.shutdownNow();
         }
 
-        // Pass 2: สแกนหาบรรทัดที่แปลหลุด (ว่าง / เป็น ... / มีตัวอักษรญี่ปุ่นหลงเหลือ) แล้วแปลซ่อมอัตโนมัติ
+        // Pass 2: ตรวจทุกบรรทัดเทียบต้นฉบับ ไม่จำกัดแค่บรรทัดว่างหรือมีอักษรต่างภาษา
+        // แบ่งชุดเล็กเพื่อรักษาการจับคู่หมายเลข และซ่อมเฉพาะเมื่อโมเดลตรวจพบความผิดพลาด
         if (!cancelled.get()) {
-            try {
-                List<Integer> badIdx = new ArrayList<>();
-                for (int i = 0; i < total; i++) {
-                    String tr = cues.get(i).translatedText == null ? "" : cues.get(i).translatedText.trim();
-                    if (tr.equalsIgnoreCase("[SKIP]")) continue;
-                    if (tr.isEmpty() || ELLIPSIS_ONLY.matcher(tr).matches() || HAS_JP_CHAR.matcher(tr).find()) {
-                        badIdx.add(i);
+            V2Store.AiProfile repairProf = (fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary;
+            if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
+                final int reviewBatchSize = 20;
+                final String reviewSys =
+                    "คุณคือผู้ตรวจแก้คำแปลซับไตเติลภาษาไทยระดับมืออาชีพ ตรวจเทียบข้อความต้นฉบับและคำแปลที่ให้มาแบบบรรทัดต่อบรรทัด " +
+                    "เป้าหมายคือภาษาไทยที่เป็นธรรมชาติ อ่านลื่น ตรงความหมายและบริบท ไม่ใช่แปลตามคำจนแข็งทื่อ.\\n" +
+                    "ตรวจทุกบรรทัด: ความหมายผิด, ใจความหรือคำสำคัญตกหล่น, แปลเกินต้นฉบับ, ประธาน/ผู้พูด/สรรพนามผิด, " +
+                    "ระดับภาษาและน้ำเสียงไม่ตรง, ประโยคไทยไม่เป็นธรรมชาติ, มีข้อความต้นฉบับหลงเหลือโดยไม่จำเป็น, หรือคำแปลว่าง/เสีย.\\n" +
+                    "ให้แก้เฉพาะบรรทัดที่จำเป็น แต่ต้องส่งคืนครบทุกหมายเลข. รักษาชื่อเฉพาะและคำทับศัพท์ที่เหมาะสม. " +
+                    "ใช้บริบทจากบรรทัดข้างเคียงอย่างระมัดระวัง ห้ามแต่งข้อมูลหรือเพิ่มความหมายที่ต้นฉบับไม่มี.\\n" +
+                    "รูปแบบคำตอบบังคับ: [หมายเลข] คำแปลภาษาไทย หนึ่งบรรทัดต่อหนึ่งหมายเลขเท่านั้น " +
+                    "ห้ามคำอธิบาย ห้าม Markdown ห้ามรวม/ข้าม/สลับหมายเลข. ถ้าต้นฉบับไม่มีคำพูดที่ควรแสดงจริง ๆ ให้ใช้ [SKIP].";
+                for (int b = 0; b < total && !cancelled.get(); b += reviewBatchSize) {
+                    int bEnd = Math.min(total, b + reviewBatchSize);
+                    StringBuilder msg = new StringBuilder();
+                    for (int i = b; i < bEnd; i++) {
+                        SubtitleCue c = cues.get(i);
+                        String orig = c.originalText == null ? "" : c.originalText.replace("\\n", " ").trim();
+                        String tr = c.translatedText == null ? "" : c.translatedText.replace("\\n", " ").trim();
+                        msg.append("[").append(i + 1).append("] ต้นฉบับ: ").append(orig)
+                           .append("\\nคำแปลปัจจุบัน: ").append(tr.isEmpty() ? "[ว่าง]" : tr).append("\\n");
+                    }
+                    if (listener != null) listener.onBatch(Math.min(bEnd, total), total,
+                        "ตรวจเทียบต้นฉบับและซ่อมคำแปล " + bEnd + "/" + total);
+                    String reviewed = callProfileWithKeyRotation(repairProf, reviewSys, msg.toString());
+                    Map<Integer, String> checked = parseNumberedLines(reviewed);
+                    for (int i = b; i < bEnd; i++) {
+                        String candidate = checked.get(i + 1);
+                        if (candidate == null || candidate.trim().isEmpty()) continue;
+                        String clean = candidate.trim();
+                        cues.get(i).translatedText = clean.equalsIgnoreCase("[SKIP]")
+                            ? "[SKIP]" : ThaiNaturalizerBridge.polish(clean);
                     }
                 }
-                if (!badIdx.isEmpty()) {
-                    String repairSys =
-                        "คุณคือนักแปลซับไตเติลมืออาชีพ ซ่อมแซมคำแปลบรรทัดต่อไปนี้ให้เป็นภาษาไทย 100% เป็นธรรมชาติตามบริบท\n" +
-                        "กฎเหล็ก: 1) ห้ามมีตัวอักษรญี่ปุ่น (ฮิรางานะ คาตาคานะ คันจิ) เหลือแม้แต่ตัวเดียว 2) ห้ามตอบเป็น ... แทนคำพูด " +
-                        "3) หากต้นฉบับเป็นเพียงเสียงอุทาน/ลมหายใจไม่มีความหมายให้ตอบ [SKIP] 4) คงเลข [หมายเลข] ให้ครบทุกบรรทัด";
-                    V2Store.AiProfile repairProf = (fallback != null && fallback.apiKey != null && !fallback.apiKey.trim().isEmpty()) ? fallback : primary;
-                    if (repairProf != null && repairProf.apiKey != null && !repairProf.apiKey.trim().isEmpty()) {
-                        for (int b = 0; b < badIdx.size() && !cancelled.get(); b += 15) {
-                            int bEnd = Math.min(badIdx.size(), b + 15);
-                            StringBuilder msg = new StringBuilder();
-                            for (int k = b; k < bEnd; k++) {
-                                int ci = badIdx.get(k);
-                                msg.append("[").append(ci + 1).append("] ")
-                                   .append(cues.get(ci).originalText.replace("\n", " ").trim()).append("\n");
-                            }
-                            if (listener != null) listener.onBatch(total, total, "กำลังแปลซ่อม " + badIdx.size() + " บรรทัด (" + repairProf.name + ")");
-                            String rep = callProfileWithKeyRotation(repairProf, repairSys, msg.toString());
-                            Map<Integer, String> fixed = parseNumberedLines(rep);
-                            for (int k = b; k < bEnd; k++) {
-                                int ci = badIdx.get(k);
-                                String f = fixed.get(ci + 1);
-                                if (f != null && !f.trim().isEmpty()) {
-                                    String cleanF = f.trim();
-                                    cues.get(ci).translatedText = cleanF.equalsIgnoreCase("[SKIP]") ? "[SKIP]" : ThaiNaturalizerBridge.polish(cleanF);
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Exception ignored) {}
+            }
         }
         // ด่านสุดท้ายกันญี่ปุ่นหลุด: ล้างเครื่องหมายและเศษอักษรญี่ปุ่นที่ปนในประโยคไทย
         Pattern thPat = Pattern.compile("[\\u0E00-\\u0E7F]");
