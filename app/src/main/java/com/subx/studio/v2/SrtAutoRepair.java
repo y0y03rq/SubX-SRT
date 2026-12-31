@@ -26,6 +26,13 @@ public class SrtAutoRepair {
             Matcher m = TL.matcher(lines[i]);
             if (m.find()) {
                 long sMs = parseTs(m.group(1)), eMs = parseTs(m.group(2));
+                int cueId = out.size() + 1;
+                if (i > 0) {
+                    try {
+                        String possibleId = lines[i - 1].trim();
+                        if (possibleId.matches("^\\d+$")) cueId = Integer.parseInt(possibleId);
+                    } catch (Exception ignored) {}
+                }
                 StringBuilder tb = new StringBuilder(); i++;
                 while (i < lines.length && !TL.matcher(lines[i]).find()) {
                     String l = lines[i].trim();
@@ -34,16 +41,7 @@ public class SrtAutoRepair {
                     if (tb.length() > 0) tb.append("\n");
                     tb.append(l); i++;
                 }
-                if (tb.length() > 0) {
-                    int cueId = out.size() + 1;
-                    if (i > 0) {
-                        try {
-                            String possibleId = lines[i - 1].trim();
-                            if (possibleId.matches("^\\d+$")) cueId = Integer.parseInt(possibleId);
-                        } catch (Exception ignored) {}
-                    }
-                    out.add(new SubtitleCue(cueId, sMs, eMs, tb.toString(), ""));
-                }
+                if (tb.length() > 0) out.add(new SubtitleCue(cueId, sMs, eMs, tb.toString(), ""));
             } else i++;
         }
         return out;
