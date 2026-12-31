@@ -351,6 +351,11 @@ public class V2AiTranslator {
         if (store.systemMemory != null && !store.systemMemory.trim().isEmpty()) {
             sb.append("\n\n[System Memory / ข้อมูลประจำเรื่อง]\n").append(store.systemMemory.trim());
         }
+        if (store.glossaryText != null && !store.glossaryText.trim().isEmpty()) {
+            sb.append("\n\n[Glossary / คลังคำศัพท์บังคับ]\n")
+              .append("ใช้คำแปลตามรายการนี้อย่างสม่ำเสมอ หากบริบทไม่ขัดกับความหมายต้นฉบับ และห้ามแสดงคำอธิบายเพิ่ม:\n")
+              .append(store.glossaryText.trim());
+        }
         if (sceneContext != null && !sceneContext.trim().isEmpty()) {
             sb.append("\n\n[บริบทฉากเพิ่มเติมสำหรับงานนี้]\n").append(sceneContext.trim());
         }
