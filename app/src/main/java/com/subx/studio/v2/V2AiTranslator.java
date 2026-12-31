@@ -150,34 +150,92 @@ public class V2AiTranslator {
                 for (int b = 0; b < total && !cancelled.get(); b += reviewBatchSize) {
                     int bEnd = Math.min(total, b + reviewBatchSize);
                     StringBuilder msg = new StringBuilder();
+                    if (b > 0) {
+                        SubtitleCue prev = cues.get(b - 1);
+                        msg.append("[บริบทก่อนหน้า] ").append(safeLine(prev.originalText)).append("\\n");
+                    }
                     for (int i = b; i < bEnd; i++) {
                         SubtitleCue c = cues.get(i);
-                        String orig = c.originalText == null ? "" : c.originalText.replace("\n", " ").trim();
-                        String tr = c.translatedText == null ? "" : c.translatedText.replace("\n", " ").trim();
-                        msg.append("[").append(i + 1).append("] ต้นฉบับ: ").append(orig)
-                           .append("\nคำแปลปัจจุบัน: ").append(tr.isEmpty() ? "[ว่าง]" : tr).append("\n");
+                        msg.append("[").append(i + 1).append("] ต้นฉบับ: ").append(safeLine(c.originalText))
+                           .append("\\nคำแปลปัจจุบัน: ").append(safeLine(c.translatedText).isEmpty() ? "[ว่าง]" : safeLine(c.translatedText)).append("\\n");
+                    }
+                    if (bEnd < total) {
+                        SubtitleCue next = cues.get(bEnd);
+                        msg.append("[บริบทถัดไป] ").append(safeLine(next.originalText)).append("\\n");
                     }
                     if (listener != null) listener.onBatch(Math.min(bEnd, total), total,
-                        "ตรวจเทียบต้นฉบับและซ่อมคำแปล " + bEnd + "/" + total);
-                    String reviewed = callProfileWithKeyRotation(repairProf, reviewSys, msg.toString());
-                    Map<Integer, String> checked = parseNumberedLines(reviewed);
-                    // Fail closed on malformed/incomplete model output. Never partially shift
-                    // or overwrite a batch when one cue ID is missing or duplicated/garbled.
-                    boolean completeBatch = true;
+                        "ตรวจคุณภาพคำแปล " + bEnd + "/" + total);
+                    Map<Integer, String> checked = requestCompleteBatch(repairProf, reviewSys, msg.toString(), b + 1, bEnd);
+                    if (checked == null) {
+                        // Do not mark the batch as passed when the reviewer returned malformed output.
+                        throw new IllegalStateException("ผลตรวจคำแปลไม่ครบชุด บรรทัด " + (b + 1) + "-" + bEnd + " กรุณาลองใหม่");
+                    }
+
+                    Map<Integer, String> beforeRepair = new HashMap<>();
+                    Map<Integer, String> repaired = new HashMap<>();
                     for (int i = b; i < bEnd; i++) {
-                        if (!checked.containsKey(i + 1) || checked.get(i + 1) == null
-                                || checked.get(i + 1).trim().isEmpty()) {
-                            completeBatch = false;
-                            break;
+                        String originalTranslation = safeLine(cues.get(i).translatedText);
+                        String candidate = checked.get(i + 1).trim();
+                        if (candidate.equalsIgnoreCase("[SKIP]")) {
+                            if (!safeLine(cues.get(i).originalText).isEmpty()
+                                    && !ELLIPSIS_ONLY.matcher(safeLine(cues.get(i).originalText)).matches()) {
+                                // A spoken source line must not be silently discarded by QA.
+                                candidate = originalTranslation;
+                            } else {
+                                candidate = "[SKIP]";
+                            }
+                        } else {
+                            candidate = ThaiNaturalizerBridge.polish(candidate);
+                        }
+                        beforeRepair.put(i + 1, originalTranslation);
+                        repaired.put(i + 1, candidate);
+                        cues.get(i).translatedText = candidate;
+                    }
+
+                    // Verify only changed lines against their source again. If verification output
+                    // is incomplete, revert those lines to the pre-review text instead of accepting
+                    // an unverified repair.
+                    StringBuilder verifyMsg = new StringBuilder();
+                    int changed = 0;
+                    for (int i = b; i < bEnd; i++) {
+                        String oldText = beforeRepair.get(i + 1);
+                        String candidate = repaired.get(i + 1);
+                        if (!candidate.equals(oldText)) {
+                            SubtitleCue c = cues.get(i);
+                            verifyMsg.append("[").append(i + 1).append("] ต้นฉบับ: ").append(safeLine(c.originalText))
+                                .append("\\nคำแปลหลังซ่อม: ").append(candidate).append("\\n");
+                            changed++;
                         }
                     }
-                    if (!completeBatch) {
-                        continue;
-                    }
-                    for (int i = b; i < bEnd; i++) {
-                        String clean = checked.get(i + 1).trim();
-                        cues.get(i).translatedText = clean.equalsIgnoreCase("[SKIP]")
-                            ? "[SKIP]" : ThaiNaturalizerBridge.polish(clean);
+                    if (changed > 0 && !cancelled.get()) {
+                        String verifySys =
+                            "คุณคือผู้ตรวจสอบคำแปลภาษาไทยรอบสุดท้าย ตรวจว่าคำแปลหลังซ่อมตรงกับต้นฉบับครบถ้วนหรือไม่ " +
+                            "แก้เฉพาะเมื่อยังมีความหมายผิด คำสำคัญตกหล่น หรือภาษาไทยไม่เป็นธรรมชาติ ห้ามแต่งหรือเพิ่มข้อมูล " +
+                            "ตอบทุกหมายเลขที่ได้รับให้ครบในรูปแบบ [หมายเลข] คำแปลภาษาไทย หนึ่งบรรทัดต่อหมายเลข ห้ามคำอธิบาย";
+                        Map<Integer, String> verified = requestCompleteBatch(repairProf, verifySys, verifyMsg.toString(),
+                            changedFirstId(verifyMsg), -1);
+                        if (verified == null) {
+                            for (int i = b; i < bEnd; i++) {
+                                if (!repaired.get(i + 1).equals(beforeRepair.get(i + 1))) {
+                                    cues.get(i).translatedText = beforeRepair.get(i + 1);
+                                }
+                            }
+                        } else {
+                            for (int i = b; i < bEnd; i++) {
+                                String oldText = beforeRepair.get(i + 1);
+                                String candidate = repaired.get(i + 1);
+                                if (!candidate.equals(oldText)) {
+                                    String finalText = verified.get(i + 1);
+                                    if (finalText == null || finalText.trim().isEmpty()) {
+                                        cues.get(i).translatedText = oldText;
+                                    } else {
+                                        String clean = finalText.trim();
+                                        cues.get(i).translatedText = clean.equalsIgnoreCase("[SKIP]")
+                                            ? oldText : ThaiNaturalizerBridge.polish(clean);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -185,6 +243,53 @@ public class V2AiTranslator {
         // ไม่ลบอักษรต่างภาษาแบบทิ้งดื้อ ๆ เพราะอาจทำให้ชื่อเฉพาะหรือความหมายหาย
         // การแก้คำแปลต้องอาศัยการเทียบต้นฉบับใน Pass 2 เท่านั้น
         return usedProvider.get();
+    }
+
+    private static String safeLine(String value) {
+        return value == null ? "" : value.replace("\\r", " ").replace("\\n", " ").trim();
+    }
+
+    private static int changedFirstId(StringBuilder ignored) {
+        // The caller uses global cue IDs; this placeholder is never used to infer IDs.
+        return 1;
+    }
+
+    private static Map<Integer, String> requestCompleteBatch(V2Store.AiProfile profile, String system,
+            String user, int firstId, int lastId) throws Exception {
+        Exception lastError = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String prompt = attempt == 0 ? system : system +
+                    "\\nВАЖНО: предыдущий ответ был неполным или некорректным. Верни строго все запрошенные номера, по одному на строку.";
+                Map<Integer, String> parsed = parseNumberedLines(callProfileWithKeyRotation(profile, prompt, user));
+                boolean complete = true;
+                if (lastId >= firstId) {
+                    for (int id = firstId; id <= lastId; id++) {
+                        if (!parsed.containsKey(id) || parsed.get(id) == null || parsed.get(id).trim().isEmpty()) {
+                            complete = false; break;
+                        }
+                    }
+                } else {
+                    // Verification requests contain only changed global cue IDs; require each
+                    // requested ID by extracting them from the input itself.
+                    Matcher ids = Pattern.compile("(?m)^\\[(\\d+)\\]").matcher(user);
+                    int count = 0;
+                    while (ids.find()) {
+                        int id = Integer.parseInt(ids.group(1));
+                        count++;
+                        if (!parsed.containsKey(id) || parsed.get(id) == null || parsed.get(id).trim().isEmpty()) {
+                            complete = false; break;
+                        }
+                    }
+                    if (count == 0) complete = false;
+                }
+                if (complete) return parsed;
+                lastError = new IllegalStateException("AI returned an incomplete numbered response");
+            } catch (Exception e) {
+                lastError = e;
+            }
+        }
+        return null;
     }
 
     private static String buildSystemPrompt(V2Store store, String sceneContext) {
