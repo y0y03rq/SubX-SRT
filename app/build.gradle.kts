@@ -16,8 +16,8 @@ android {
         applicationId = "com.subx.studio"
         minSdk = 24
         targetSdk = 34
-        versionCode = 255
-        versionName = "2.5.5"
+        versionCode = 256
+        versionName = "2.5.6"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
