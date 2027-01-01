@@ -98,11 +98,13 @@ public class GeminiDirectTranslateClient {
         byte[] audioBytes = readFileBytes(audioFile);
         String b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP);
 
-        String style = (store.customPrompt != null && !store.customPrompt.trim().isEmpty()) ? store.customPrompt.trim() : V2Store.DEFAULT_PROMPT;
-        String prompt = "ถอดเสียงจากเสียงที่แนบและแปลเป็นภาษาไทย ภาษาพูดธรรมชาติ ตรงความหมายและบริบท ห้ามเดาคำที่ฟังไม่ชัด\n" + style + "\n"
-            + "รูปแบบคำตอบบังคับ: SRT มาตรฐาน ทุกคิวต้องมีเลขลำดับ ตามด้วยเวลา HH:MM:SS,mmm --> HH:MM:SS,mmm และข้อความซับ จากนั้นเว้นบรรทัดก่อนคิวถัดไป\n"
-            + "เวลาเริ่มจาก 00:00:00,000 ของคลิปเสียงนี้ ห้าม Markdown ห้ามคำอธิบาย ห้ามส่งข้อความนอก SRT หากไม่มีคำพูดให้ส่ง SRT ว่าง\n"
-            + (store.sceneContext != null && !store.sceneContext.trim().isEmpty() ? "บริบทเพิ่มเติม: " + store.sceneContext.trim() : "");
+        String style = sanitizeGeminiStyle(store.customPrompt);
+        String prompt = "งาน: ถอดเสียงภาษาญี่ปุ่นจากไฟล์เสียงที่แนบ แล้วแปลบทสนทนาเป็นภาษาไทยที่เป็นธรรมชาติ ตรงความหมาย น้ำเสียง และบริบท ห้ามเดาคำที่ฟังไม่ชัด\n"
+            + style + "\n"
+            + (store.sceneContext != null && !store.sceneContext.trim().isEmpty() ? "บริบทเพิ่มเติม: " + store.sceneContext.trim() + "\n" : "")
+            + "ข้อกำหนดผลลัพธ์สำคัญที่สุด: ส่งออกเป็น SRT มาตรฐานเท่านั้น ห้ามใช้รูปแบบ [1] หรือเลขบรรทัดแบบอื่น\n"
+            + "ทุกคิวต้องมีเลขลำดับบนบรรทัดของตัวเอง ตามด้วยเวลา HH:MM:SS,mmm --> HH:MM:SS,mmm และข้อความภาษาไทย แล้วเว้นบรรทัดก่อนคิวถัดไป\n"
+            + "เวลาเริ่มจาก 00:00:00,000 ของคลิปเสียงที่แนบ ห้าม Markdown ห้ามคำอธิบาย ห้ามข้อความนอก SRT หากไม่มีคำพูดจริงให้ส่งผลลัพธ์ว่าง";
 
         JSONArray parts = new JSONArray();
         parts.put(new JSONObject().put("text", prompt));
@@ -151,6 +153,21 @@ public class GeminiDirectTranslateClient {
             c.translatedText = c.originalText;
         }
         return parsed;
+    }
+
+    // Remove legacy SRT-editor instructions that conflict with audio-to-SRT generation.
+    static String sanitizeGeminiStyle(String customPrompt) {
+        if (customPrompt == null || customPrompt.trim().isEmpty()) return "ใช้ภาษาไทยลื่นไหล เป็นธรรมชาติ และรักษาน้ำเสียงตัวละคร";
+        StringBuilder safe = new StringBuilder();
+        for (String line : customPrompt.replace("\\r", "").split("\\n")) {
+            String lower = line.toLowerCase(Locale.ROOT);
+            if (lower.contains("หมายเลขบรรทัด") || lower.contains("บรรทัด [") ||
+                lower.contains("ห้ามรวมบรรทัด") || lower.contains("1:1") ||
+                lower.contains("preserve line numbers") || lower.contains("line number")) continue;
+            if (safe.length() > 0) safe.append("\\n");
+            safe.append(line.trim());
+        }
+        return safe.length() == 0 ? "ใช้ภาษาไทยลื่นไหล เป็นธรรมชาติ และรักษาน้ำเสียงตัวละคร" : safe.toString();
     }
 
     private static String audioMimeType(File file) {
