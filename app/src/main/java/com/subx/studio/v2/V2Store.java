@@ -118,8 +118,13 @@ public class V2Store {
     public float rmsSilenceThreshold = 0.008f;
 
     public static final String DEFAULT_PROMPT =
-        "คุณคือนักแปลซับไตเติลมืออาชีพ แปลบทสนทนาให้เป็นภาษาไทยที่ลื่นไหล เป็นธรรมชาติ ตรงบริบทและน้ำเสียงของตัวละคร\n" +
-        "กฎเหล็ก: คงหมายเลขบรรทัด [1], [2], ... ให้ครบตรงตามต้นฉบับ 1:1 ห้ามรวมบรรทัด ห้ามข้าม และไม่ต้องอธิบายเพิ่ม";
+        "คุณคือนักแปลซับไตเติลมืออาชีพ\n" +
+        "แปลบทสนทนาเป็นภาษาไทยที่ลื่นไหล เป็นธรรมชาติ ตรงความหมาย บริบท และน้ำเสียงของตัวละคร\n" +
+        "รักษาชื่อเฉพาะ คำเรียก ความสัมพันธ์ มุกตลก และคำหยาบให้เหมาะกับต้นฉบับ ไม่แต่งเติมหรือเดาคำที่ฟังไม่ชัด\n" +
+        "สำหรับเนื้อหาที่มีธีมผู้ใหญ่ ให้รักษานัยและอารมณ์ตามต้นฉบับโดยไม่เพิ่มรายละเอียดโจ่งแจ้ง\n" +
+        "ถ้าเป็นงานแปล SRT ให้รักษาเลขคิวและ Timecode เดิมทุกคิว ห้ามใช้รูปแบบ [1], [2] แทนเลขคิว SRT\n" +
+        "ถ้าเป็นงานถอดเสียงจากวิดีโอหรือเสียง ให้สร้าง SRT มาตรฐานพร้อมเลขคิวและ Timecode HH:MM:SS,mmm --> HH:MM:SS,mmm\n" +
+        "ห้าม Markdown ห้ามคำอธิบายนอกซับ และห้ามเปลี่ยนลำดับเหตุการณ์";
 
     private final List<Runnable> listeners = new ArrayList<>();
 
@@ -189,7 +194,13 @@ public class V2Store {
         sceneContext = sp.getString("sceneContext", "");
         systemMemory = sp.getString("systemMemory", "");
         glossaryText = sp.getString("glossaryText", "");
-        customPrompt = sp.getString("customPrompt", DEFAULT_PROMPT);
+        String savedPrompt = sp.getString("customPrompt", DEFAULT_PROMPT);
+        // Migrate only the exact legacy built-in prompt; preserve user-authored custom prompts.
+        String legacyDefaultPrompt =
+            "คุณคือนักแปลซับไตเติลมืออาชีพ แปลบทสนทนาให้เป็นภาษาไทยที่ลื่นไหล เป็นธรรมชาติ ตรงบริบทและน้ำเสียงของตัวละคร\n" +
+            "กฎเหล็ก: คงหมายเลขบรรทัด [1], [2], ... ให้ครบตรงตามต้นฉบับ 1:1 ห้ามรวมบรรทัด ห้ามข้าม และไม่ต้องอธิบายเพิ่ม";
+        customPrompt = (savedPrompt == null || savedPrompt.trim().isEmpty() || savedPrompt.equals(legacyDefaultPrompt))
+            ? DEFAULT_PROMPT : savedPrompt;
         defaultExportType = sp.getString("defaultExportType", "thai");
         defaultPrefix = sp.getString("defaultPrefix", "TH_");
         if ("th_".equals(defaultPrefix)) defaultPrefix = "TH_";
