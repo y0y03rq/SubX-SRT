@@ -157,8 +157,9 @@ public class GeminiDirectTranslateClient {
 
     // Remove legacy SRT-editor instructions that conflict with audio-to-SRT generation.
     static String sanitizeGeminiStyle(String customPrompt) {
-        if (customPrompt == null || customPrompt.trim().isEmpty()) return "ใช้ภาษาไทยลื่นไหล เป็นธรรมชาติ และรักษาน้ำเสียงตัวละคร";
         StringBuilder safe = new StringBuilder();
+        safe.append("แนวทางการแปลบทสนทนาสำหรับเรื่องที่มีธีมผู้ใหญ่: คงน้ำเสียง ความสัมพันธ์ อารมณ์ขัน คำหยาบ และนัยทางสังคมตามต้นฉบับอย่างเหมาะสม ใช้ภาษาไทยเป็นธรรมชาติ ไม่ทำให้บทสนทนาดูเด็กลงหรือหยาบเกินต้นฉบับ ห้ามแต่งเติมเหตุการณ์หรือรายละเอียดทางเพศที่ไม่มีในต้นฉบับ และให้เลี่ยงการบรรยายเรื่องเพศอย่างโจ่งแจ้ง\\n");
+        if (customPrompt == null || customPrompt.trim().isEmpty()) return safe.toString();
         for (String line : customPrompt.replace("\\r", "").split("\\n")) {
             String lower = line.toLowerCase(Locale.ROOT);
             if (lower.contains("หมายเลขบรรทัด") || lower.contains("บรรทัด [") ||
@@ -167,7 +168,7 @@ public class GeminiDirectTranslateClient {
             if (safe.length() > 0) safe.append("\\n");
             safe.append(line.trim());
         }
-        return safe.length() == 0 ? "ใช้ภาษาไทยลื่นไหล เป็นธรรมชาติ และรักษาน้ำเสียงตัวละคร" : safe.toString();
+        return safe.toString();
     }
 
     private static String audioMimeType(File file) {
