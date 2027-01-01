@@ -201,7 +201,7 @@ public class GroqCloudAsrClient {
 
         try (DataOutputStream dos = new DataOutputStream(conn.getOutputStream())) {
             writeFormField(dos, boundary, "model", (!activeCloudAsrUrl.isEmpty() && !activeCloudAsrModel.isEmpty() ? activeCloudAsrModel : "whisper-large-v3-turbo"));
-            writeFormField(dos, boundary, "response_format", "verbose_json");
+            writeFormField(dos, boundary, "response_format", activeCloudAsrUrl.isEmpty() ? "verbose_json" : "srt");
             if (lang != null && !lang.isEmpty() && !"auto".equalsIgnoreCase(lang)) {
                 writeFormField(dos, boundary, "language", lang);
             }
@@ -220,17 +220,47 @@ public class GroqCloudAsrClient {
         String body = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
         if (code < 200 || code >= 300) throw new IllegalStateException("Groq ASR HTTP " + code + ": " + body);
 
-        JSONObject obj = new JSONObject(body);
-        JSONArray segs = obj.optJSONArray("segments");
         List<SubtitleCue> cues = new ArrayList<>();
+        String trimmed = body == null ? "" : body.trim();
+
+        // OpenAI-compatible SenseVoice servers may return SRT text or JSON.
+        if (trimmed.contains("-->") && !trimmed.startsWith("{")) {
+            List<SubtitleCue> parsed = V2Store.parseSrt(trimmed);
+            int idx = 1;
+            for (SubtitleCue cue : parsed) {
+                cue.cueId = idx++;
+                cue.startMs += offsetMs;
+                cue.endMs += offsetMs;
+                cues.add(cue);
+            }
+            return cues;
+        }
+
+        JSONObject obj = new JSONObject(trimmed);
+        JSONArray segs = obj.optJSONArray("segments");
+        if (segs == null) segs = obj.optJSONArray("utterances");
         if (segs != null) {
             int idx = 1;
             for (int i = 0; i < segs.length(); i++) {
-                JSONObject s = segs.getJSONObject(i);
-                long st = offsetMs + (long) (s.optDouble("start", 0) * 1000.0);
-                long en = offsetMs + (long) (s.optDouble("end", (st - offsetMs) / 1000.0 + 2.0) * 1000.0);
-                String txt = s.optString("text", "").trim();
-                if (!txt.isEmpty()) cues.add(new SubtitleCue(idx++, st, en, txt, ""));
+                JSONObject segment = segs.optJSONObject(i);
+                if (segment == null) continue;
+                long st = offsetMs + (long) (segment.optDouble("start", 0) * 1000.0);
+                long en = offsetMs + (long) (segment.optDouble("end", (st - offsetMs) / 1000.0 + 2.0) * 1000.0);
+                String txt = segment.optString("text", segment.optString("transcript", "")).trim();
+                if (!txt.isEmpty() && en > st) cues.add(new SubtitleCue(idx++, st, en, txt, ""));
+            }
+        }
+        if (cues.isEmpty()) {
+            String text = obj.optString("text", obj.optString("transcript", "")).trim();
+            if (text.contains("-->")) {
+                for (SubtitleCue cue : V2Store.parseSrt(text)) {
+                    cue.startMs += offsetMs;
+                    cue.endMs += offsetMs;
+                    cues.add(cue);
+                }
+            }
+            if (cues.isEmpty() && !text.isEmpty()) {
+                throw new IllegalStateException("Cloud ASR คืนข้อความแล้ว แต่ไม่มี timestamp/segments สำหรับสร้าง SRT (response_format ต้องรองรับ SRT หรือ verbose_json)");
             }
         }
         return cues;
